@@ -1,0 +1,6 @@
+{
+  "name": "Pashupati 3D Explorer",
+  "description": "An interactive 3D exploration prototype inspired by the Pashupatinath temple complex and Bagmati River environment in Kathmandu, Nepal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
