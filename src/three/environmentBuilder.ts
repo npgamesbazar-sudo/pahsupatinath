@@ -5,16 +5,22 @@ import { PASHUPATI_OSM_SRTM } from '../geo/pashupatiOsmSrtm';
 import {
   COURTYARD_Y,
   GHAT_PROMENADE_Y,
+  PAGODA_CENTER,
   VERIFIED_BRIDGES,
   bridgeDeckHeightAt,
   groundHeightAt,
   naturalTerrainHeightAt,
+  pagodaLocalToWorld,
   queryBagmatiRiver,
   riverWaterSurfaceY,
 } from '../world/terrainMath';
 import { GRAPHICS_PRESET_CONFIGS, type GraphicsPresetConfig } from './graphicsPresets';
+import {
+  buildHeritageBuilding,
+  createNewarSingleTierShrine,
+  createVasukiNagaShrine,
+} from './heritageArchitecture';
 import type { PashupatiMaterials } from './materials';
-import { createCourtyardHall, createSecondaryPagoda } from './pagodaBuilder';
 
 export interface PashupatiEnvironmentHandle {
   group: THREE.Group;
@@ -360,32 +366,93 @@ function buildCourtyardAndGhats(
     ghatStrip.castShadow = true;
     group.add(ghatStrip);
 
-    // Individual Aryaghat cremation stone platforms with multi-tier mossy granite water steps
+    // Individual Aryaghat cremation stone platforms with multi-tier mossy granite water steps & dignified plinth aprons
     for (let i = 0; i < 6; i++) {
       const gz = 86 + i * 16;
       const rQ = queryBagmatiRiver(-10, gz);
       const px = rQ.closestX - rQ.halfWidth - 2.6;
       const py = naturalTerrainHeightAt(px, gz);
 
-      const platform = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.36, 6.2), mats.ghatGranite);
+      const platform = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.38, 6.2), mats.ghatGranite);
       platform.position.set(px, py - 0.06, gz);
       platform.rotation.y = 0.22;
       platform.receiveShadow = true;
       platform.castShadow = true;
 
+      const stoneApron = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 3.2), mats.carvedSandstone);
+      stoneApron.position.set(px - 0.15, py + 0.16, gz);
+      stoneApron.rotation.y = 0.22;
+      stoneApron.receiveShadow = true;
+
+      const upperStep = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 6.0), mats.ghatGranite);
+      upperStep.position.set(px + 1.3, rQ.waterY + 0.68, gz);
+      upperStep.rotation.y = 0.22;
+      upperStep.receiveShadow = true;
+
       const midStep = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.32, 5.8), mats.ghatGranite);
-      midStep.position.set(px + 1.85, rQ.waterY + 0.36, gz);
+      midStep.position.set(px + 2.0, rQ.waterY + 0.36, gz);
       midStep.rotation.y = 0.22;
       midStep.receiveShadow = true;
 
       const wetStep = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.3, 5.6), mats.mossStone);
-      wetStep.position.set(px + 2.55, rQ.waterY + 0.08, gz);
+      wetStep.position.set(px + 2.68, rQ.waterY + 0.08, gz);
       wetStep.rotation.y = 0.22;
       wetStep.receiveShadow = true;
 
-      group.add(platform, midStep, wetStep);
+      group.add(platform, stoneApron, upperStep, midStep, wetStep);
+    }
+
+    // Traditional Newari carved stone Hiti water spouts along the public upper ghat retaining wall
+    for (const hz of [46.5, 55.5]) {
+      const hQ = queryBagmatiRiver(-10, hz);
+      const hx = hQ.closestX - hQ.halfWidth - 6.8;
+      const hy = naturalTerrainHeightAt(hx, hz);
+      const hitiGroup = new THREE.Group();
+      hitiGroup.position.set(hx, hy, hz);
+      hitiGroup.rotation.y = 0.22;
+
+      const basin = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.22, 2.2), mats.ghatGranite);
+      basin.position.y = 0.11;
+      basin.receiveShadow = true;
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.55, 2.2), mats.carvedSandstone);
+      backWall.position.set(-0.98, 0.78, 0);
+      backWall.castShadow = true;
+      const makaraSpout = new THREE.Mesh(
+        new THREE.BoxGeometry(0.85, 0.22, 0.26),
+        mats.polishedBrass,
+      );
+      makaraSpout.position.set(-0.42, 0.64, 0);
+      hitiGroup.add(basin, backWall, makaraSpout);
+      group.add(hitiGroup);
     }
   }
+
+  // Courtyard Nala perimeter stone border trim & instanced granite Diyo oil lamp pedestals
+  const diyoCoords: Array<[number, number]> = [
+    [-13.5, -9.2],
+    [-13.5, 9.2],
+    [13.8, -10.5],
+    [13.8, 10.5],
+    [-19.2, 68.5],
+    [-18.8, 76.5],
+    [44.2, 48.2],
+    [46.8, 42.4],
+  ];
+  const diyoGeo = new THREE.CylinderGeometry(0.16, 0.26, 0.92, 8);
+  diyoGeo.translate(0, 0.46, 0);
+  const diyoInst = new THREE.InstancedMesh(diyoGeo, mats.carvedSandstone, diyoCoords.length);
+  diyoInst.castShadow = true;
+  diyoInst.receiveShadow = true;
+  diyoCoords.forEach(([dx, dz], idx) => {
+    dummy.position.set(dx, groundHeightAt(dx, dz), dz);
+    dummy.rotation.set(0, idx * 0.7, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    diyoInst.setMatrixAt(idx, dummy.matrix);
+  });
+  diyoInst.instanceMatrix.needsUpdate = true;
+  diyoInst.computeBoundingSphere();
+  group.add(diyoInst);
 
   // East Bank Pandra Shivalaya retaining terrace wall with mossy lower water band
   const eastWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 76), mats.ghatGranite);
@@ -556,87 +623,24 @@ function buildPathwaysAndSteps(mats: PashupatiMaterials): THREE.Group {
 }
 
 /**
- * Places all OSM-verified temples, shrines, Pandra Shivalaya row, courtyard colonnades,
- * and Mrigasthali/Guhyeshwari landmarks at their real geographic coordinates & orientations.
+ * Places all OSM-verified temples, shrines, Pandra Shivalaya row, Ram Mandir Rekha-Shikharas,
+ * Panchadewal 5-domed complex, Sattals, Mukti Mandal, Bhairav Mandir, Vasuki Naga Shrine,
+ * and Mrigasthali/Guhyeshwari monuments at their real geographic coordinates & orientations.
  */
-function buildSacredStructures(mats: PashupatiMaterials): THREE.Group {
+function buildSacredStructures(
+  mats: PashupatiMaterials,
+  initialQuality: GraphicsPresetConfig,
+): { group: THREE.Group; applyArchQuality: (q: GraphicsPresetConfig) => void } {
   const group = new THREE.Group();
-
-  const pagodaIds = new Set(['112664308', '112664329', '111956443', '913170316', '255634474', '503537129']);
-  const pyramidalIds = new Set(['258616171', '258616175', '258616178', '258616183', '258616185', '258616192']);
+  const archLods: THREE.LOD[] = [];
 
   for (const b of PASHUPATI_OSM_SRTM.buildings) {
     if (b.id === '913170315') continue;
-
     const gy = naturalTerrainHeightAt(b.cx, b.cz);
-
-    if (b.colour === 'brown' || b.id.startsWith('103254835') || b.id.startsWith('103254836')) {
-      const chaitya = createCourtyardHall(
-        b.width,
-        b.depth,
-        b.heightTag ?? 4.2,
-        mats,
-        true,
-        true,
-        'shrine_pandra_shivalaya',
-      );
-      chaitya.position.set(b.cx, gy, b.cz);
-      chaitya.rotation.y = -b.rotRad;
-      group.add(chaitya);
-      continue;
-    }
-
-    if (pagodaIds.has(b.id)) {
-      if (b.id === '913170316') {
-        const bhairav = createCourtyardHall(7.6, 7.2, 6.8, mats, false, true, 'osm_913170316');
-        bhairav.position.set(b.cx, gy, b.cz);
-        bhairav.rotation.y = -b.rotRad;
-        group.add(bhairav);
-        continue;
-      }
-      const isGilded = b.id === '112664308' || b.id === '112664329';
-      const shrine = createSecondaryPagoda(
-        Math.max(4.8, Math.min(11.5, Math.max(b.width, b.depth))),
-        mats,
-        isGilded,
-        `osm_${b.id}`,
-      );
-      shrine.position.set(b.cx, gy, b.cz);
-      shrine.rotation.y = -b.rotRad;
-      group.add(shrine);
-      continue;
-    }
-
-    if (pyramidalIds.has(b.id)) {
-      const pyr = createCourtyardHall(
-        b.width,
-        b.depth,
-        b.heightTag ?? 7.5,
-        mats,
-        true,
-        true,
-        'shrine_ram_mandir_terrace',
-      );
-      pyr.position.set(b.cx, gy, b.cz);
-      pyr.rotation.y = -b.rotRad;
-      group.add(pyr);
-      continue;
-    }
-
-    const isWhite = b.colour === 'white' || b.id === '112664373';
-    const estHeight = b.heightTag ?? (b.width > 14 ? 7.0 : 5.0);
-    const hall = createCourtyardHall(
-      b.width,
-      b.depth,
-      estHeight,
-      mats,
-      isWhite,
-      b.id === '112664373',
-      `osm_building_${b.id}`,
-    );
-    hall.position.set(b.cx, gy, b.cz);
-    hall.rotation.y = -b.rotRad;
-    group.add(hall);
+    const monument = buildHeritageBuilding(b, mats, initialQuality, archLods);
+    monument.position.set(b.cx, gy, b.cz);
+    monument.rotation.y = -b.rotRad;
+    group.add(monument);
   }
 
   const nodeShrines = PASHUPATI_LANDMARKS.filter((lm) =>
@@ -644,16 +648,28 @@ function buildSacredStructures(mats: PashupatiMaterials): THREE.Group {
   );
   for (const lm of nodeShrines) {
     const gy = naturalTerrainHeightAt(lm.localX, lm.localZ);
-    const pagoda = createSecondaryPagoda(5.8, mats, lm.id === 'kirateshwar', lm.assetRef);
-    pagoda.position.set(lm.localX, gy, lm.localZ);
-    group.add(pagoda);
+    const shrine = createNewarSingleTierShrine(
+      5.4,
+      mats,
+      lm.id === 'kirateshwar',
+      lm.assetRef,
+    );
+    shrine.position.set(lm.localX, gy, lm.localZ);
+    group.add(shrine);
   }
 
-  // Guhyeshwari Precinct Courtyard Paving & Weathered Brick Perimeter Wall
+  // Vasuki Naga Shrine in the northeast inner courtyard behind the Main Pagoda
+  const vasukiPos = pagodaLocalToWorld(8.6, 8.8);
+  const vasuki = createVasukiNagaShrine(mats);
+  vasuki.position.set(vasukiPos.x, COURTYARD_Y, vasukiPos.z);
+  vasuki.rotation.y = -(PAGODA_CENTER.rotRad - Math.PI / 2);
+  group.add(vasuki);
+
+  // Guhyeshwari Precinct Courtyard Paving, Weathered Brick Perimeter Wall & Western Torana Gateway
   const gCenter = PASHUPATI_LANDMARKS.find((l) => l.id === 'guhyeshwari');
   if (gCenter) {
     const gy = naturalTerrainHeightAt(gCenter.localX, gCenter.localZ);
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(45.5, 0.12, 43.5), mats.courtyardStone);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(45.5, 0.12, 43.5), mats.herringboneBrick);
     slab.position.set(gCenter.localX + 2, gy + 0.04, gCenter.localZ - 0.8);
     slab.receiveShadow = true;
     group.add(slab);
@@ -670,10 +686,22 @@ function buildSacredStructures(mats: PashupatiMaterials): THREE.Group {
       wall.position.set(gCenter.localX + ox, gy + 1.5, gCenter.localZ + oz);
       wall.castShadow = true;
       wall.receiveShadow = true;
-      const wallCap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.22, d + 0.25), mats.terracottaTile);
+      const wallCap = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.25, 0.22, d + 0.25),
+        mats.terracottaTile,
+      );
       wallCap.position.set(gCenter.localX + ox, gy + 3.08, gCenter.localZ + oz);
       group.add(wall, wallCap);
     }
+
+    // Ornate carved brick & terracotta gateway lintel spanning the western entrance gap
+    const gateHeader = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.72, 4.6), mats.terracottaBrick);
+    gateHeader.position.set(gCenter.localX - 21, gy + 3.45, gCenter.localZ - 0.5);
+    gateHeader.castShadow = true;
+    const gateRoof = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.42, 5.2), mats.gildedCopper);
+    gateRoof.position.set(gCenter.localX - 21, gy + 3.98, gCenter.localZ - 0.5);
+    gateRoof.castShadow = true;
+    group.add(gateHeader, gateRoof);
   }
 
   // Vishwarupa Courtyard Flagstone Pad
@@ -686,7 +714,16 @@ function buildSacredStructures(mats: PashupatiMaterials): THREE.Group {
     group.add(vSlab);
   }
 
-  return group;
+  const applyArchQuality = (q: GraphicsPresetConfig) => {
+    const dist = Math.max(95, q.lodMidDist);
+    for (const lod of archLods) {
+      if (lod.levels.length >= 2) {
+        lod.levels[1].distance = dist;
+      }
+    }
+  };
+
+  return { group, applyArchQuality };
 }
 
 /**
@@ -1170,7 +1207,8 @@ export function buildPashupatiEnvironment(
 
   env.add(buildVerifiedBridges(mats));
   env.add(buildPathwaysAndSteps(mats));
-  env.add(buildSacredStructures(mats));
+  const sacred = buildSacredStructures(mats, initialQuality);
+  env.add(sacred.group);
 
   const veg = buildVegetationAndBoulders(mats, initialQuality);
   env.add(veg.group);
@@ -1182,6 +1220,7 @@ export function buildPashupatiEnvironment(
     group: env,
     updateQuality(next: GraphicsPresetConfig) {
       veg.applyVegetationQuality(next);
+      sacred.applyArchQuality(next);
       courtyard.paverInst.count = Math.min(
         courtyard.paverInst.instanceMatrix.count,
         next.courtyardPaverCount,

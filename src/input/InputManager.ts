@@ -17,7 +17,11 @@ export const KEY_ACTION_LABELS: Array<{ action: KeyAction; label: string }> = [
   { action: 'crouch', label: 'Crouch (Toggle)' },
   { action: 'jump', label: 'Jump' },
   { action: 'switchCamera', label: 'Switch 1P / 3P Camera' },
-  { action: 'interact', label: 'Interact / Greet / Sit' },
+  { action: 'photoMode', label: 'Photography Mode' },
+  { action: 'interact', label: 'Interact / Inspect / Ring' },
+  { action: 'openJournal', label: 'Exploration Journal' },
+  { action: 'toggleQuests', label: 'Quest Journal' },
+  { action: 'toggleTourMode', label: 'Educational Tour Mode' },
   { action: 'pause', label: 'Pause Menu' },
 ];
 
@@ -87,9 +91,14 @@ export interface FrameInputSnapshot {
   crouchTogglePressed: boolean;
   jumpPressed: boolean;
   switchCameraPressed: boolean;
+  photoModePressed: boolean;
   interactPressed: boolean;
+  openJournalPressed: boolean;
+  toggleQuestsPressed: boolean;
+  toggleTourModePressed: boolean;
   lookDeltaYaw: number;
   lookDeltaPitch: number;
+  rawUpDown: number;
 }
 
 /**
@@ -102,7 +111,11 @@ export class InputManager {
   private crouchEdgeQueued = false;
   private jumpEdgeQueued = false;
   private switchCameraQueued = false;
+  private photoModeQueued = false;
   private interactQueued = false;
+  private openJournalQueued = false;
+  private toggleQuestsQueued = false;
+  private toggleTourModeQueued = false;
 
   private touchState: TouchInputState = {
     moveX: 0,
@@ -154,6 +167,10 @@ export class InputManager {
     return false;
   }
 
+  public isCodeHeld(code: string): boolean {
+    return this.keysPressed.has(code);
+  }
+
   public isActionHeld(action: KeyAction): boolean {
     for (const code of this.keysPressed) {
       if (this.isActionCode(action, code)) return true;
@@ -171,8 +188,16 @@ export class InputManager {
       this.crouchEdgeQueued = true;
     } else if (this.isActionCode('switchCamera', code)) {
       this.switchCameraQueued = true;
+    } else if (this.isActionCode('photoMode', code)) {
+      this.photoModeQueued = true;
     } else if (this.isActionCode('interact', code)) {
       this.interactQueued = true;
+    } else if (this.isActionCode('openJournal', code)) {
+      this.openJournalQueued = true;
+    } else if (this.isActionCode('toggleQuests', code)) {
+      this.toggleQuestsQueued = true;
+    } else if (this.isActionCode('toggleTourMode', code)) {
+      this.toggleTourModeQueued = true;
     }
   }
 
@@ -185,7 +210,11 @@ export class InputManager {
     this.crouchEdgeQueued = false;
     this.jumpEdgeQueued = false;
     this.switchCameraQueued = false;
+    this.photoModeQueued = false;
     this.interactQueued = false;
+    this.openJournalQueued = false;
+    this.toggleQuestsQueued = false;
+    this.toggleTourModeQueued = false;
     this.touchState.moveX = 0;
     this.touchState.moveZ = 0;
     this.touchState.lookDeltaYaw = 0;
@@ -217,6 +246,10 @@ export class InputManager {
     if (this.isActionHeld('moveRight')) kbRight += 1;
     if (this.isActionHeld('moveLeft')) kbRight -= 1;
 
+    let rawUpDown = 0;
+    if (this.keysPressed.has('KeyE') || this.keysPressed.has('Space')) rawUpDown += 1;
+    if (this.keysPressed.has('KeyQ') || this.keysPressed.has('ControlLeft')) rawUpDown -= 1;
+
     const moveForward = Math.max(-1, Math.min(1, kbFwd + this.touchState.moveZ));
     const moveRight = Math.max(-1, Math.min(1, kbRight + this.touchState.moveX));
 
@@ -228,15 +261,24 @@ export class InputManager {
       crouchTogglePressed: this.crouchEdgeQueued || this.touchState.crouchTogglePressed,
       jumpPressed: this.jumpEdgeQueued || this.touchState.jumpPressed,
       switchCameraPressed: this.switchCameraQueued || this.touchState.switchCameraPressed,
+      photoModePressed: this.photoModeQueued,
       interactPressed: this.interactQueued || this.touchState.interactPressed,
+      openJournalPressed: this.openJournalQueued,
+      toggleQuestsPressed: this.toggleQuestsQueued,
+      toggleTourModePressed: this.toggleTourModeQueued,
       lookDeltaYaw: this.touchState.lookDeltaYaw,
       lookDeltaPitch: this.touchState.lookDeltaPitch,
+      rawUpDown,
     };
 
     this.crouchEdgeQueued = false;
     this.jumpEdgeQueued = false;
     this.switchCameraQueued = false;
+    this.photoModeQueued = false;
     this.interactQueued = false;
+    this.openJournalQueued = false;
+    this.toggleQuestsQueued = false;
+    this.toggleTourModeQueued = false;
     this.touchState.jumpPressed = false;
     this.touchState.crouchTogglePressed = false;
     this.touchState.switchCameraPressed = false;

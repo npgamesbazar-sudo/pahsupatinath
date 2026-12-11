@@ -756,6 +756,18 @@ export function buildWorldColliders(): WorldCollider[] {
     });
   });
 
+  // 2e. Vasuki Naga Shrine enclosure northeast of Main Pagoda along courtyard axis
+  const vasukiPos = pagodaLocalToWorld(8.6, 8.8);
+  colliders.push({
+    id: 'vasuki-naga-shrine',
+    kind: 'aabb',
+    x: vasukiPos.x,
+    z: vasukiPos.z,
+    halfW: 2.25,
+    halfD: 2.25,
+    rotRad: PAGODA_CENTER.rotRad,
+  });
+
   // 3. Verified OSM Shrine & Courtyard Building Colliders (excluding main temple & tiny <1.5m props)
   for (const b of PASHUPATI_OSM_SRTM.buildings) {
     if (b.id === '913170315') continue;

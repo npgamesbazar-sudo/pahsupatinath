@@ -105,8 +105,34 @@ const selectedStats = computed(() => {
   );
 });
 
+const discoveredLandmarkSet = computed(() => new Set(store.discoveredLandmarkIds));
+
+const guidanceRoutePath = computed(() => {
+  const nav = store.navigationState;
+  if (!nav.hasDestination || !nav.guidanceEnabled || nav.routePointsXZ.length < 2) {
+    return '';
+  }
+  return polylinePathAttr(nav.routePointsXZ);
+});
+
+const guidanceDestSvg = computed(() => {
+  const nav = store.navigationState;
+  if (!nav.hasDestination || !nav.guidanceEnabled) return null;
+  return {
+    sx: Math.max(8, Math.min(svgW.value - 8, toSvgX(nav.targetX))),
+    sy: Math.max(8, Math.min(svgH.value - 8, toSvgY(nav.targetZ))),
+  };
+});
+
 function handlePinClick(lm: GeoLandmark) {
   store.selectLandmark(lm);
+}
+
+function guideToSelectedLandmark() {
+  if (!store.selectedLandmark) return;
+  store.selectQuest(null);
+  store.selectLandmark(store.selectedLandmark);
+  store.toggleNavigationGuidance(true);
 }
 
 function markerColor(lm: GeoLandmark): string {
@@ -178,11 +204,19 @@ function markerColor(lm: GeoLandmark): string {
       <div class="lm-actions">
         <button
           type="button"
+          class="lm-guide-btn"
+          data-testid="landmark-guide-btn"
+          @click="guideToSelectedLandmark"
+        >
+          Set GPS Guidance
+        </button>
+        <button
+          type="button"
           class="lm-go-btn"
           data-testid="landmark-go-btn"
           @click="emit('teleport', store.selectedLandmark)"
         >
-          Navigate to Landmark
+          Visit Landmark
         </button>
       </div>
     </div>
@@ -292,14 +326,25 @@ function markerColor(lm: GeoLandmark): string {
           :key="lm.id"
           class="landmark-pin"
           :data-landmark-pin="lm.id"
+          :opacity="discoveredLandmarkSet.has(lm.id) ? 1 : 0.65"
           @click.stop="handlePinClick(lm)"
         >
           <title>{{ lm.name }} ({{ lm.elevationAsl }}m ASL) — Click for location info</title>
           <circle
+            v-if="discoveredLandmarkSet.has(lm.id)"
+            :cx="toSvgX(lm.localX)"
+            :cy="toSvgY(lm.localZ)"
+            :r="lm.category === 'temple' ? 5.6 : 4.5"
+            fill="none"
+            stroke="#f3d58b"
+            stroke-opacity="0.7"
+            stroke-width="0.9"
+          />
+          <circle
             v-if="store.selectedLandmark?.id === lm.id"
             :cx="toSvgX(lm.localX)"
             :cy="toSvgY(lm.localZ)"
-            r="6.5"
+            r="7"
             fill="none"
             stroke="#f5efe6"
             stroke-width="1.2"
@@ -312,6 +357,26 @@ function markerColor(lm: GeoLandmark): string {
             stroke="#15120f"
             stroke-width="0.9"
           />
+        </g>
+
+        <!-- Active GPS Guidance Route & Target Marker -->
+        <path
+          v-if="guidanceRoutePath"
+          :d="guidanceRoutePath"
+          fill="none"
+          stroke="#f3d58b"
+          stroke-width="1.6"
+          stroke-dasharray="3.5 2.5"
+          stroke-linecap="round"
+          data-testid="minimap-guidance-route"
+        />
+        <g
+          v-if="guidanceDestSvg"
+          :transform="`translate(${guidanceDestSvg.sx}, ${guidanceDestSvg.sy})`"
+          data-testid="minimap-guidance-target"
+        >
+          <circle r="6.5" fill="none" stroke="#f3d58b" stroke-width="1.4" />
+          <polygon points="0,-4 3.4,0 0,4 -3.4,0" fill="#f3d58b" stroke="#15120f" stroke-width="0.7" />
         </g>
 
         <!-- Player Position & View Cone -->
@@ -434,6 +499,25 @@ function markerColor(lm: GeoLandmark): string {
 
 .lm-actions {
   margin-top: 10px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.lm-guide-btn {
+  width: 100%;
+  border: 1px solid rgba(142, 196, 201, 0.5);
+  background: rgba(142, 196, 201, 0.14);
+  color: #dff3f5;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.lm-guide-btn:hover {
+  background: rgba(142, 196, 201, 0.26);
 }
 
 .lm-go-btn {
@@ -441,9 +525,9 @@ function markerColor(lm: GeoLandmark): string {
   border: 1px solid rgba(212, 162, 58, 0.5);
   background: rgba(212, 162, 58, 0.18);
   color: #f5efe6;
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  padding: 6px 10px;
+  padding: 6px 8px;
   border-radius: 4px;
   cursor: pointer;
 }

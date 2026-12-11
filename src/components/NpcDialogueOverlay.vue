@@ -6,7 +6,6 @@ import { useExplorerStore } from '../stores/explorerStore';
 const emit = defineEmits<{
   (e: 'interact'): void;
   (e: 'close-dialogue'): void;
-  (e: 'close-board'): void;
 }>();
 
 const store = useExplorerStore();
@@ -29,40 +28,13 @@ const interactKeyLabel = computed(() =>
       {{ store.boundaryNotice.message }}
     </div>
 
-    <div class="npc-overlay-root">
-      <!-- Heritage Information Board Card -->
-      <section
-        v-if="store.activeInfoBoard"
-        class="dialogue-card hud-panel"
-        role="dialog"
-        aria-label="Heritage Plaque"
-        data-testid="info-board-card"
-      >
-        <div class="dialogue-head">
-          <div>
-            <h3 class="dialogue-name font-display">{{ store.activeInfoBoard.title }}</h3>
-            <p class="dialogue-meta">
-              <span class="meta-role">{{ store.activeInfoBoard.subtitle }}</span>
-            </p>
-          </div>
-          <button
-            type="button"
-            class="dialogue-close-btn"
-            aria-label="Close heritage plaque"
-            data-testid="close-board-btn"
-            @click="emit('close-board')"
-          >
-            Close
-          </button>
-        </div>
-        <p class="dialogue-greeting">{{ store.activeInfoBoard.elevationNote }}</p>
-        <p class="dialogue-body">{{ store.activeInfoBoard.body }}</p>
-        <p class="board-note">{{ store.activeInfoBoard.heritageNote }}</p>
-      </section>
-
+    <div
+      v-if="!store.journalOpen && !store.activeHeritageCard"
+      class="npc-overlay-root"
+    >
       <!-- Active NPC conversation card -->
       <section
-        v-else-if="store.activeNpcDialogue"
+        v-if="store.activeNpcDialogue"
         class="dialogue-card hud-panel"
         role="dialog"
         aria-label="Conversation"
@@ -106,23 +78,12 @@ const interactKeyLabel = computed(() =>
         <span class="prompt-label">Stand Up from Bench</span>
       </button>
 
-      <!-- World Interactable Prompt (Gates / Info Boards / Benches) -->
+      <!-- Proximity prompt when near an NPC (yields to world interactable prompt) -->
       <button
-        v-else-if="store.activeWorldPrompt"
-        type="button"
-        class="prompt-btn hud-panel"
-        :data-testid="`world-prompt-${store.activeWorldPrompt.kind}`"
-        @click="emit('interact')"
-      >
-        <span class="prompt-key font-mono-tabular">{{ interactKeyLabel }}</span>
-        <span class="prompt-label">
-          {{ store.activeWorldPrompt.actionLabel }} · {{ store.activeWorldPrompt.title }}
-        </span>
-      </button>
-
-      <!-- Proximity prompt when near an NPC -->
-      <button
-        v-else-if="store.activeNpcPrompt"
+        v-else-if="
+          store.activeNpcPrompt &&
+          (!store.activeWorldPrompt || !store.settings.showInteractionPrompts)
+        "
         type="button"
         class="prompt-btn hud-panel"
         data-testid="npc-interact-prompt"

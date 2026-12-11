@@ -7,6 +7,21 @@ import {
   MIN_THIRD_PERSON_DIST,
   PlayerCameraRig,
 } from '../camera/PlayerCameraRig';
+import {
+  AdvancedCameraController,
+  type CinematicRuntimeSnapshot,
+} from '../camera/AdvancedCameraController';
+import {
+  CAMERA_MODE_LABELS,
+  clampOpticalSettings,
+  computeCaptureDimensions,
+  createDefaultOpticalSettings,
+  type CameraOpticalSettings,
+  type CaptureResolutionId,
+  type ReplayCameraAngle,
+} from '../camera/CameraSettingsTypes';
+import { CinematicReplayBuffer } from '../camera/CinematicReplayBuffer';
+import { PostProcessingPipeline } from './PostProcessingPipeline';
 import { CloudController } from '../environment/CloudController';
 import {
   DayNightController,
@@ -69,16 +84,32 @@ import { RiverAudioController } from '../audio/RiverAudioController';
 import { TempleBellController } from '../audio/TempleBellController';
 import { WeatherAudioController } from '../audio/WeatherAudioController';
 import { WildlifeAudioController } from '../audio/WildlifeAudioController';
-import { WorldInteractablesManager } from '../world/WorldInteractables';
+import {
+  InteractionManager,
+} from '../interaction/InteractionManager';
+import {
+  loadInteractionAccessibilitySettings,
+  type UpsertDiscoveryInput,
+} from '../interaction/JournalStorage';
+import type {
+  HeritageInfoCard,
+  HistoricalLayerMode,
+  InteractionSubtitle,
+  NavigationState,
+} from '../types/explorer';
 import { buildPashupatiEnvironment, type PashupatiEnvironmentHandle } from './environmentBuilder';
 import {
   getGraphicsPresetConfig,
   type GraphicsPresetConfig,
 } from './graphicsPresets';
+import { HistoricalLayerOverlay } from './historicalLayerOverlay';
 import { createPashupatiMaterials, type PashupatiMaterials } from './materials';
 import { PashupatiModelLoader } from './modelLoader';
 import { buildPashupatiPagodaComplex } from './pagodaBuilder';
 import { createProceduralTextureSet, type ProceduralTextureSet } from './proceduralTextures';
+import { WorldNavigationMarker } from './WorldNavigationMarker';
+import { RemotePlayerManager } from '../multiplayer/RemotePlayerManager';
+import type { PlayerTransformPayload } from '../multiplayer/mpTypes';
 
 export interface EngineCallbacks {
   onLoadProgress: (pct: number, status: string) => void;
@@ -92,10 +123,51 @@ export interface EngineCallbacks {
   onNpcDialogue?: (line: NpcDialogueLine | null) => void;
   onWorldPrompt?: (prompt: ActiveWorldPrompt | null) => void;
   onInfoBoard?: (board: WorldInfoBoardData | null) => void;
+  onHeritageCard?: (card: HeritageInfoCard | null) => void;
+  onInteractionSubtitle?: (subtitle: InteractionSubtitle | null) => void;
+  onJournalDiscovery?: (discovery: UpsertDiscoveryInput) => boolean;
+  onInteractExecuted?: (interactableId: string) => void;
+  onBellTriggered?: (bellId: string) => void;
+  onPlayerTransform?: (transform: PlayerTransformPayload, force?: boolean) => void;
+  onPeerDistances?: (distances: Map<string, number>) => void;
   onBoundaryNotice?: (notice: BoundaryNotice | null) => void;
   onCameraModeChange?: (mode: CameraMode) => void;
   onThirdPersonDistanceChange?: (distance: number) => void;
+  onOpticalSettingsChange?: (optical: CameraOpticalSettings) => void;
+  onCinematicStateChange?: (snapshot: CinematicRuntimeSnapshot) => void;
+  onReplayStateChange?: (snapshot: ReplayRuntimeSnapshot) => void;
+  onPhotoCaptureRequested?: () => void;
+  onPhotoToggleToolbarRequested?: () => void;
+  onPhotoCycleGuideRequested?: () => void;
+  onCameraTelemetry?: (pitchRad: number, yawRad: number, fov: number) => void;
   onInteractKey?: () => void;
+  onOpenJournalKey?: () => void;
+  onToggleQuestsKey?: () => void;
+  onToggleTourModeKey?: () => void;
+}
+
+export interface ReplayRuntimeSnapshot {
+  active: boolean;
+  paused: boolean;
+  speed: number;
+  progress01: number;
+  recordedDurationSec: number;
+  maxDurationSec: number;
+  angle: ReplayCameraAngle;
+}
+
+export interface ScreenshotCaptureResult {
+  dataUrl: string;
+  width: number;
+  height: number;
+  locationName: string;
+  locationSubtitle: string;
+  modeLabel: string;
+  fov: number;
+  exposure: number;
+  apertureFStop: number;
+  timeLabel: string;
+  weatherLabel: string;
 }
 
 const BOUNDARY_MESSAGES: Record<BoundaryBlockReason, string> = {
@@ -168,11 +240,28 @@ export class PashupatiEngine {
   private footstepAudio = new FootstepAudioController();
   private colliders: WorldCollider[];
   private npcManager!: NPCManager;
-  private interactables: WorldInteractablesManager | null = null;
+  private readonly remotePlayerManager = new RemotePlayerManager();
+  private interactables: InteractionManager | null = null;
+  private navMarker: WorldNavigationMarker | null = null;
+  private historicalOverlay: HistoricalLayerOverlay | null = null;
   private characterRig: PlayerCharacterController | null = null;
   private readonly inputManager: InputManager;
   private readonly cameraRig: PlayerCameraRig;
+  private readonly cameraController: AdvancedCameraController;
+  private postPipeline: PostProcessingPipeline | null = null;
+  private readonly replayBuffer = new CinematicReplayBuffer(30);
+  private opticalSettings: CameraOpticalSettings = createDefaultOpticalSettings();
+  private replayActive = false;
+  private replayPaused = false;
+  private replaySpeed = 1.0;
+  private replayProgress01 = 0;
+  private replayAngle: ReplayCameraAngle = 'orbit';
+  private replayBufferSec = 30;
+  private replayReturnCameraMode: 'first-person' | 'third-person' = 'first-person';
+  private lastReplayUiSync = 0;
+  private lastCineUiSync = 0;
   private readonly physicsState: PlayerPhysicsState;
+  private lastPeerDistSyncTime = 0;
 
   private lastPromptNpcId = '';
   private lastPromptWorldId = '';
@@ -208,6 +297,9 @@ export class PashupatiEngine {
     windDirectionDeg: 225,
     season: getDefaultKathmanduSeason(),
     audio: loadStoredAudioSettings(),
+    ...loadInteractionAccessibilitySettings(),
+    navigationGuidanceEnabled: true,
+    tourSubtitlesEnabled: true,
   };
   private activeQualityConfig: GraphicsPresetConfig;
 
@@ -240,6 +332,7 @@ export class PashupatiEngine {
     this.colliders = buildWorldColliders();
     this.inputManager = new InputManager(this.settings.keyBindings);
     this.cameraRig = new PlayerCameraRig();
+    this.cameraController = new AdvancedCameraController(this.cameraRig);
     this.physicsState = createInitialPlayerPhysicsState(
       SPAWN_POINT.x,
       SPAWN_POINT.z,
@@ -299,6 +392,14 @@ export class PashupatiEngine {
     this.camera = new THREE.PerspectiveCamera(BASE_CAMERA_FOV, width / height, 0.2, 2800);
     this.camera.rotation.order = 'YXZ';
     this.audioManager.mountToScene(this.scene, this.camera);
+    this.postPipeline = new PostProcessingPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.isSoftwareGl,
+      width,
+      height,
+    );
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -358,8 +459,33 @@ export class PashupatiEngine {
     this.scene.add(this.envHandle.group);
     this.scene.add(pagodaGroup);
 
-    this.interactables = new WorldInteractablesManager(this.materials);
+    this.interactables = new InteractionManager({
+      materials: this.materials,
+      pagodaGroup,
+      audioManager: this.audioManager,
+      templeBellAudio: this.templeBellAudio,
+      onSubtitle: (subtitle) => this.callbacks.onInteractionSubtitle?.(subtitle),
+      onInfoCard: (card) => this.callbacks.onHeritageCard?.(card),
+      onBenchSit: (bx, bz, seatYaw) => {
+        sitOnBench(this.physicsState, bx, bz, seatYaw);
+        this.targetYaw = seatYaw;
+        this.emitTelemetryNow();
+      },
+      onDiscover: (discovery) => this.callbacks.onJournalDiscovery?.(discovery) ?? false,
+      onTriggered: (interactableId) => this.callbacks.onInteractExecuted?.(interactableId),
+      onBellTriggered: (bellId) => this.callbacks.onBellTriggered?.(bellId),
+    });
     this.scene.add(this.interactables.group);
+
+    this.navMarker = new WorldNavigationMarker();
+    this.scene.add(this.navMarker.group);
+
+    this.historicalOverlay = new HistoricalLayerOverlay();
+    this.scene.add(this.historicalOverlay.group);
+    document.body.dataset.historicalLayer = 'present';
+
+    this.scene.add(this.remotePlayerManager.group);
+    document.body.dataset.remotePlayers = '0';
 
     this.characterRig = new PlayerCharacterController();
     this.characterRig.root.visible = false;
@@ -402,6 +528,34 @@ export class PashupatiEngine {
     return this.npcManager ? this.npcManager.getSnapshot() : null;
   }
 
+  public getRemotePlayerManager(): RemotePlayerManager {
+    return this.remotePlayerManager;
+  }
+
+  public getCurrentTransformPayload(): PlayerTransformPayload {
+    return {
+      x: Number(this.physicsState.x.toFixed(3)),
+      y: Number(this.physicsState.y.toFixed(3)),
+      z: Number(this.physicsState.z.toFixed(3)),
+      yaw: Number(this.yaw.toFixed(4)),
+      vx: Number(this.physicsState.vx.toFixed(3)),
+      vz: Number(this.physicsState.vz.toFixed(3)),
+      speed: Number(this.physicsState.planarSpeed.toFixed(3)),
+      gait: this.physicsState.gait,
+    };
+  }
+
+  public triggerRemoteBell(bellId: string, actorName?: string): boolean {
+    if (!this.interactables) return false;
+    return this.interactables.triggerRemoteBell(
+      bellId,
+      this.physicsState.x,
+      this.physicsState.y,
+      this.physicsState.z,
+      actorName,
+    );
+  }
+
   public interactWithNearestNpc(): boolean {
     if (!this.npcManager) return false;
     const line = this.npcManager.interactNearest(
@@ -425,52 +579,379 @@ export class PashupatiEngine {
     }
 
     if (this.interactables) {
-      const hit = this.interactables.findNearest(this.physicsState.x, this.physicsState.z);
-      if (hit) {
-        if (hit.kind === 'gate') {
-          this.audioManager.unlockFromUserGesture();
-          const updated = this.interactables.toggleGate(hit.gate.id);
-          if (updated) {
-            this.templeBellAudio.playGateSound(
-              this.audioManager,
-              updated.x,
-              this.physicsState.y,
-              updated.z,
-              this.physicsState.x,
-              this.physicsState.y,
-              this.physicsState.z,
-              updated.isOpen,
-            );
-            const refreshed = this.interactables.findNearest(this.physicsState.x, this.physicsState.z);
-            this.lastPromptWorldId = refreshed?.prompt.id ?? '';
-            this.callbacks.onWorldPrompt?.(refreshed?.prompt ?? null);
-          }
-          return true;
+      this.audioManager.unlockFromUserGesture();
+      const handled = this.interactables.triggerFocused(
+        this.physicsState.x,
+        this.physicsState.y,
+        this.physicsState.z,
+      );
+      if (handled) {
+        const refreshed = this.interactables.getActivePrompt();
+        const nextWorldKey = refreshed
+          ? `${refreshed.id}:${refreshed.actionLabel}:${refreshed.isCooldown ? 'cd' : 'ok'}:${refreshed.isDiscovered ? '1' : '0'}`
+          : '';
+        if (nextWorldKey !== this.lastPromptWorldId) {
+          this.lastPromptWorldId = nextWorldKey;
+          this.callbacks.onWorldPrompt?.(refreshed);
         }
-        if (hit.kind === 'board') {
-          this.callbacks.onInfoBoard?.(hit.board.data);
-          return true;
-        }
-        if (hit.kind === 'bench') {
-          sitOnBench(this.physicsState, hit.bench.x, hit.bench.z, hit.bench.seatYaw);
-          this.targetYaw = hit.bench.seatYaw;
-          this.emitTelemetryNow();
-          return true;
-        }
+        return true;
       }
     }
 
     return this.interactWithNearestNpc();
   }
 
-  public toggleCameraMode(): CameraMode {
-    const next: CameraMode =
-      this.cameraRig.getMode() === 'first-person' ? 'third-person' : 'first-person';
-    this.settings.cameraMode = next;
-    this.cameraRig.setMode(next);
-    this.callbacks.onCameraModeChange?.(next);
+  public isSoftwareWebGL(): boolean {
+    return this.isSoftwareGl;
+  }
+
+  public getOpticalSettings(): CameraOpticalSettings {
+    return { ...this.opticalSettings };
+  }
+
+  public setOpticalSettings(next: CameraOpticalSettings): void {
+    this.opticalSettings = clampOpticalSettings(next);
+    const mode = this.cameraController.getMode();
+    if ((mode === 'photography' || mode === 'free') && this.camera) {
+      if (Math.abs(this.camera.fov - this.opticalSettings.fov) > 0.05) {
+        this.camera.fov = this.opticalSettings.fov;
+        this.camera.updateProjectionMatrix();
+        this.csm?.updateFrustums();
+      }
+    }
+    this.stepEnvironment(0.001);
+  }
+
+  public setCameraMode(nextMode: CameraMode): CameraMode {
+    if (this.replayActive) {
+      this.stopReplay(false);
+    }
+    if (this.phase === 'title' && (nextMode === 'photography' || nextMode === 'free' || nextMode === 'cinematic')) {
+      this.startExploring(false);
+    }
+    this.cameraController.setMode(nextMode, this.camera, this.physicsState, this.pitch);
+    this.settings.cameraMode = nextMode;
+    this.isDraggingLook = false;
+    if (nextMode === 'photography' || nextMode === 'cinematic') {
+      this.exitPointerLock();
+    }
+    if (nextMode === 'photography' || nextMode === 'free') {
+      this.camera.fov = this.opticalSettings.fov;
+      this.camera.updateProjectionMatrix();
+      this.csm?.updateFrustums();
+    }
+    if (this.characterRig) {
+      this.characterRig.update(this.physicsState, this.cameraController.getCameraBlend(), 0);
+    }
+    this.callbacks.onCameraModeChange?.(nextMode);
+    this.emitCinematicSnapshotNow();
     this.emitTelemetryNow();
-    return next;
+    return nextMode;
+  }
+
+  public enterPhotographyMode(): void {
+    if (this.cameraController.getMode() === 'photography') return;
+    this.setCameraMode('photography');
+  }
+
+  public exitPhotographyMode(): void {
+    if (this.cameraController.getMode() !== 'photography') return;
+    this.setCameraMode(this.cameraController.getReturnMode());
+  }
+
+  public startCinematicPreset(presetId: string): void {
+    if (this.replayActive) this.stopReplay(false);
+    if (this.phase !== 'playing') {
+      this.startExploring(false);
+    }
+    const preset = this.cameraController.startPreset(presetId, this.camera);
+    if (!preset) return;
+    this.settings.cameraMode = 'cinematic';
+    this.exitPointerLock();
+    if (this.characterRig) {
+      this.characterRig.update(this.physicsState, 1, 0);
+    }
+    this.callbacks.onCameraModeChange?.('cinematic');
+    this.emitCinematicSnapshotNow();
+    this.emitTelemetryNow();
+  }
+
+  public startCinematicPath(pathId: string, durationSec?: number): void {
+    if (this.replayActive) this.stopReplay(false);
+    if (this.phase !== 'playing') {
+      this.startExploring(false);
+    }
+    const path = this.cameraController.startPath(pathId, durationSec);
+    if (!path) return;
+    this.settings.cameraMode = 'cinematic';
+    this.exitPointerLock();
+    if (this.characterRig) {
+      this.characterRig.update(this.physicsState, 1, 0);
+    }
+    this.callbacks.onCameraModeChange?.('cinematic');
+    this.emitCinematicSnapshotNow();
+    this.emitTelemetryNow();
+  }
+
+  public setCinematicPaused(paused: boolean): void {
+    this.cameraController.setPathPaused(paused);
+    this.emitCinematicSnapshotNow();
+  }
+
+  public setCinematicDuration(durationSec: number): void {
+    this.cameraController.setPathDuration(durationSec);
+    this.emitCinematicSnapshotNow();
+  }
+
+  public replayCinematicPath(): void {
+    this.cameraController.replayActivePath();
+    this.settings.cameraMode = 'cinematic';
+    this.callbacks.onCameraModeChange?.('cinematic');
+    this.emitCinematicSnapshotNow();
+  }
+
+  public exitCinematic(): void {
+    if (this.cameraController.getMode() !== 'cinematic') return;
+    this.setCameraMode(this.cameraController.getReturnMode());
+  }
+
+  public getReplaySnapshot(): ReplayRuntimeSnapshot {
+    return {
+      active: this.replayActive,
+      paused: this.replayPaused,
+      speed: this.replaySpeed,
+      progress01: this.replayProgress01,
+      recordedDurationSec: this.replayBuffer.getRecordedDurationSec(),
+      maxDurationSec: this.replayBufferSec,
+      angle: this.replayAngle,
+    };
+  }
+
+  public startReplay(): boolean {
+    if (this.replayBuffer.getFrameCount() < 2) {
+      // Seed at least two stationary frames if player just entered world
+      const pose = this.captureCurrentReplayFrame();
+      this.replayBuffer.recordSample({ ...pose, timeSec: Math.max(0, pose.timeSec - 0.5) }, true);
+      this.replayBuffer.recordSample(pose, true);
+    }
+    const currMode = this.cameraController.getMode();
+    if (currMode === 'first-person' || currMode === 'third-person') {
+      this.replayReturnCameraMode = currMode;
+    } else {
+      this.replayReturnCameraMode = this.cameraController.getReturnMode();
+    }
+    this.replayActive = true;
+    this.replayPaused = false;
+    this.replayProgress01 = 0;
+    this.exitPointerLock();
+    if (this.phase !== 'playing') {
+      this.startExploring(false);
+    }
+    this.emitReplaySnapshotNow();
+    return true;
+  }
+
+  public stopReplay(restoreCamera = true): void {
+    if (!this.replayActive) return;
+    this.replayActive = false;
+    this.replayPaused = false;
+    if (restoreCamera) {
+      this.setCameraMode(this.replayReturnCameraMode);
+      this.syncCameraToPlayer(0.016);
+      this.characterRig?.update(this.physicsState, this.cameraController.getCameraBlend(), 0);
+    }
+    this.emitReplaySnapshotNow();
+  }
+
+  public setReplayPaused(paused: boolean): void {
+    this.replayPaused = paused;
+    this.emitReplaySnapshotNow();
+  }
+
+  public setReplaySpeed(speed: number): void {
+    this.replaySpeed = clamp(speed, 0.25, 2.5);
+    this.emitReplaySnapshotNow();
+  }
+
+  public setReplayProgress(progress01: number): void {
+    this.replayProgress01 = clamp(progress01, 0, 1);
+    const frame = this.replayBuffer.sampleNormalized(this.replayProgress01);
+    if (frame && this.replayActive) {
+      this.characterRig?.updateFromReplay(frame, 0);
+      this.cameraController.updateReplayCamera(
+        this.camera,
+        frame,
+        this.replayAngle,
+        this.colliders,
+        0.05,
+      );
+    }
+    this.emitReplaySnapshotNow();
+  }
+
+  public setReplayAngle(angle: ReplayCameraAngle): void {
+    this.replayAngle = angle;
+    const frame = this.replayBuffer.sampleNormalized(this.replayProgress01);
+    if (frame && this.replayActive) {
+      this.cameraController.updateReplayCamera(
+        this.camera,
+        frame,
+        this.replayAngle,
+        this.colliders,
+        0.05,
+      );
+    }
+    this.emitReplaySnapshotNow();
+  }
+
+  public setReplayBufferDuration(seconds: number): void {
+    this.replayBufferSec = clamp(seconds, 10, 90);
+    this.replayBuffer.setMaxDurationSec(this.replayBufferSec);
+    this.emitReplaySnapshotNow();
+  }
+
+  private captureCurrentReplayFrame() {
+    return {
+      timeSec: this.elapsed,
+      x: this.physicsState.x,
+      y: this.physicsState.y,
+      z: this.physicsState.z,
+      visualY: this.physicsState.visualY,
+      yaw: this.yaw,
+      characterYaw: this.physicsState.characterYaw,
+      gait: this.physicsState.gait,
+      planarSpeed: this.physicsState.planarSpeed,
+      camX: this.camera.position.x,
+      camY: this.camera.position.y,
+      camZ: this.camera.position.z,
+      camPitch: this.pitch,
+      fov: this.camera.fov,
+    };
+  }
+
+  private emitCinematicSnapshotNow(): void {
+    const snap = this.cameraController.getCinematicSnapshot();
+    if (typeof document !== 'undefined') {
+      document.body.dataset.cinematicActive = String(
+        this.cameraController.getMode() === 'cinematic',
+      );
+      document.body.dataset.cinematicPath = snap.activePathId ?? '';
+    }
+    this.callbacks.onCinematicStateChange?.(snap);
+  }
+
+  private emitReplaySnapshotNow(): void {
+    const snap = this.getReplaySnapshot();
+    if (typeof document !== 'undefined') {
+      document.body.dataset.replayActive = String(snap.active);
+    }
+    this.callbacks.onReplayStateChange?.(snap);
+  }
+
+  private renderSceneWithActivePipeline(): void {
+    if (!this.renderer || !this.scene || !this.camera) return;
+    if (this.csm) {
+      this.csm.update();
+    }
+    const mode = this.replayActive ? 'cinematic' : this.cameraController.getMode();
+    if (this.postPipeline) {
+      this.postPipeline.render(this.opticalSettings, mode);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  public captureScreenshot(options?: {
+    hideRemotePlayers?: boolean;
+    resolution?: CaptureResolutionId;
+  }): ScreenshotCaptureResult | null {
+    if (!this.renderer || !this.scene || !this.camera) return null;
+    const canvas = this.renderer.domElement;
+    const origW = this.container.clientWidth || window.innerWidth || canvas.width || 1280;
+    const origH = this.container.clientHeight || window.innerHeight || canvas.height || 720;
+    const origPixelRatio = this.renderer.getPixelRatio();
+    const origAspect = this.camera.aspect;
+
+    const gl = this.renderer.getContext();
+    let maxRenderDim = 4096;
+    try {
+      const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array | number[] | null;
+      if (dims && dims[0]) {
+        maxRenderDim = Math.min(4096, Number(dims[0]));
+      }
+    } catch {
+      maxRenderDim = 4096;
+    }
+
+    const resId = options?.resolution ?? this.opticalSettings.captureResolution;
+    const { width: capW, height: capH } = computeCaptureDimensions(
+      origW,
+      origH,
+      resId,
+      maxRenderDim,
+    );
+
+    const hideRemote =
+      options?.hideRemotePlayers ?? !this.opticalSettings.includeMultiplayerInPhoto;
+    const prevRemoteVisible = this.remotePlayerManager.group.visible;
+
+    let dataUrl = '';
+    try {
+      if (hideRemote) {
+        this.remotePlayerManager.group.visible = false;
+      }
+      if (resId !== 'viewport') {
+        this.renderer.setPixelRatio(1);
+        this.renderer.setSize(capW, capH, false);
+        this.camera.aspect = capW / capH;
+        this.camera.updateProjectionMatrix();
+        this.csm?.updateFrustums();
+        this.postPipeline?.setSize(capW, capH);
+      }
+
+      this.renderSceneWithActivePipeline();
+      dataUrl = canvas.toDataURL('image/png');
+    } finally {
+      this.remotePlayerManager.group.visible = prevRemoteVisible;
+      if (resId !== 'viewport') {
+        this.renderer.setPixelRatio(origPixelRatio);
+        this.renderer.setSize(origW, origH, false);
+        this.camera.aspect = origAspect;
+        this.camera.updateProjectionMatrix();
+        this.csm?.updateFrustums();
+        this.postPipeline?.setSize(origW, origH);
+      }
+      this.renderSceneWithActivePipeline();
+    }
+
+    const focusZone = getLocationZone(this.camera.position.x, this.camera.position.z);
+    const activeMode = this.replayActive ? 'cinematic' : this.cameraController.getMode();
+    return {
+      dataUrl,
+      width: resId === 'viewport' ? canvas.width : capW,
+      height: resId === 'viewport' ? canvas.height : capH,
+      locationName: focusZone.name,
+      locationSubtitle: focusZone.subtitle,
+      modeLabel: this.replayActive ? 'Replay Studio' : CAMERA_MODE_LABELS[activeMode],
+      fov: Math.round(this.camera.fov),
+      exposure: Number(this.opticalSettings.exposureBias.toFixed(2)),
+      apertureFStop: Number(this.opticalSettings.apertureFStop.toFixed(1)),
+      timeLabel: this.lastDayNightState?.formattedTime ?? '12:00',
+      weatherLabel: this.lastWeatherState?.weatherLabel ?? 'Clear',
+    };
+  }
+
+  public toggleCameraMode(): CameraMode {
+    if (this.replayActive) {
+      this.stopReplay(true);
+      return this.cameraController.getMode();
+    }
+    if (this.cameraController.isDetachedMode()) {
+      return this.setCameraMode(this.cameraController.getReturnMode());
+    }
+    const next: CameraMode =
+      this.cameraController.getMode() === 'first-person' ? 'third-person' : 'first-person';
+    return this.setCameraMode(next);
   }
 
   public setTouchMove(moveX: number, moveZ: number): void {
@@ -479,6 +960,11 @@ export class PashupatiEngine {
 
   public addTouchLook(deltaYaw: number, deltaPitch: number): void {
     if (this.phase !== 'playing') return;
+    const mode = this.cameraController.getMode();
+    if (mode === 'photography' || mode === 'free') {
+      this.cameraController.addFreeLook(deltaYaw, deltaPitch);
+      return;
+    }
     this.targetYaw += deltaYaw;
     this.targetPitch = clamp(this.targetPitch + deltaPitch, -1.35, 1.35);
   }
@@ -493,6 +979,24 @@ export class PashupatiEngine {
     const ok = this.audioManager.unlockFromUserGesture();
     this.emitAudioTelemetryNow();
     return ok;
+  }
+
+  public updateNavigationMarker(navState: NavigationState | null): void {
+    this.navMarker?.setNavigationState(navState);
+  }
+
+  public setHistoricalLayerMode(mode: HistoricalLayerMode): void {
+    this.historicalOverlay?.setMode(mode);
+    document.body.dataset.historicalLayer = mode;
+  }
+
+  public playDiscoveryChime(): void {
+    this.templeBellAudio.playJournalDiscovery(
+      this.audioManager,
+      this.physicsState.x,
+      this.physicsState.y,
+      this.physicsState.z,
+    );
   }
 
   public getAudioTelemetry(): AudioTelemetry {
@@ -588,7 +1092,21 @@ export class PashupatiEngine {
     };
 
     this.inputManager.setKeyBindings(this.settings.keyBindings);
-    this.cameraRig.setMode(this.settings.cameraMode);
+    if (
+      this.settings.cameraMode === 'first-person' ||
+      this.settings.cameraMode === 'third-person' ||
+      this.settings.cameraMode === 'free' ||
+      this.settings.cameraMode === 'photography'
+    ) {
+      if (this.settings.cameraMode !== this.cameraController.getMode()) {
+        this.cameraController.setMode(
+          this.settings.cameraMode,
+          this.camera,
+          this.physicsState,
+          this.pitch,
+        );
+      }
+    }
     this.cameraRig.setTargetDistance(this.settings.thirdPersonDistance);
 
     const nextQualityConfig = getGraphicsPresetConfig(next.qualityPreset, this.isSoftwareGl);
@@ -762,6 +1280,11 @@ export class PashupatiEngine {
         skyColors,
         this.elapsed,
       );
+      this.renderer.toneMappingExposure = clamp(
+        this.renderer.toneMappingExposure * this.opticalSettings.exposureBias,
+        0.25,
+        2.8,
+      );
 
       if (this.materials) {
         this.materials.waterUniforms.uSunDir.value.copy(
@@ -787,22 +1310,38 @@ export class PashupatiEngine {
       }
     }
 
+    const camDrivenFocus =
+      this.phase === 'playing' &&
+      (this.cameraController.isDetachedMode() || this.replayActive);
+    const focusX =
+      camDrivenFocus
+        ? this.camera.position.x
+        : this.phase === 'playing'
+          ? this.physicsState.x
+          : PAGODA_CENTER.x;
+    const focusY =
+      camDrivenFocus
+        ? this.camera.position.y
+        : this.phase === 'playing'
+          ? this.physicsState.y
+          : 1.0;
+    const focusZ =
+      camDrivenFocus
+        ? this.camera.position.z
+        : this.phase === 'playing'
+          ? this.physicsState.z
+          : PAGODA_CENTER.z;
+
     if (this.rainSystem) {
-      const focusX = this.phase === 'playing' ? this.physicsState.x : PAGODA_CENTER.x;
-      const focusY = this.phase === 'playing' ? this.physicsState.y : 1.0;
-      const focusZ = this.phase === 'playing' ? this.physicsState.z : PAGODA_CENTER.z;
       this.rainSystem.update(dt, focusX, focusY, focusZ, weather, wind, dayNight);
     }
 
-    const audioX = this.phase === 'playing' ? this.physicsState.x : PAGODA_CENTER.x;
-    const audioY = this.phase === 'playing' ? this.physicsState.y : 1.0;
-    const audioZ = this.phase === 'playing' ? this.physicsState.z : PAGODA_CENTER.z;
-    this.riverAudio.update(this.audioManager, audioX, audioY, audioZ, dayNight, weather);
-    this.templeBellAudio.update(dt, this.audioManager, audioX, audioY, audioZ, dayNight, weather);
-    this.ambientAudio.update(this.audioManager, audioX, audioY, audioZ, dayNight, weather);
-    this.musicAudio.update(this.audioManager, audioX, audioY, audioZ, dayNight, weather);
-    this.wildlifeAudio.update(dt, this.audioManager, audioX, audioY, audioZ, dayNight, weather);
-    this.weatherAudio.update(this.audioManager, audioX, audioY, audioZ, weather, wind);
+    this.riverAudio.update(this.audioManager, focusX, focusY, focusZ, dayNight, weather);
+    this.templeBellAudio.update(dt, this.audioManager, focusX, focusY, focusZ, dayNight, weather);
+    this.ambientAudio.update(this.audioManager, focusX, focusY, focusZ, dayNight, weather);
+    this.musicAudio.update(this.audioManager, focusX, focusY, focusZ, dayNight, weather);
+    this.wildlifeAudio.update(dt, this.audioManager, focusX, focusY, focusZ, dayNight, weather);
+    this.weatherAudio.update(this.audioManager, focusX, focusY, focusZ, weather, wind);
 
     // Sync NPC crowd role schedule subtly across morning vs afternoon/evening shifts
     const desiredBucket: 'morning' | 'afternoon' =
@@ -927,8 +1466,17 @@ export class PashupatiEngine {
       this.callbacks.onNpcPrompt?.(prompt);
     }
     if (this.interactables) {
-      const wPrompt = this.interactables.findNearest(this.physicsState.x, this.physicsState.z)?.prompt ?? null;
-      this.lastPromptWorldId = wPrompt?.id ?? '';
+      const wPrompt = this.interactables.update(
+        0.016,
+        this.camera,
+        this.physicsState.x,
+        this.physicsState.y,
+        this.physicsState.z,
+        this.yaw,
+        this.settings.interactionDistance,
+        this.colliders,
+      );
+      this.lastPromptWorldId = wPrompt ? `${wPrompt.id}:${wPrompt.actionLabel}` : '';
       this.callbacks.onWorldPrompt?.(wPrompt);
     }
     this.updateShadowCenter(this.physicsState.x, this.physicsState.y, this.physicsState.z);
@@ -939,6 +1487,7 @@ export class PashupatiEngine {
       this.renderer.render(this.scene, this.camera);
     }
     this.emitTelemetryNow();
+    this.callbacks.onPlayerTransform?.(this.getCurrentTransformPayload(), true);
   }
 
   public requestPointerLock(): void {
@@ -1020,8 +1569,9 @@ export class PashupatiEngine {
     this.camera.updateProjectionMatrix();
     this.csm?.updateFrustums();
     this.renderer.setSize(width, height);
+    this.postPipeline?.setSize(width, height);
     if (this.scene && !this.disposed) {
-      this.renderer.render(this.scene, this.camera);
+      this.renderSceneWithActivePipeline();
     }
   };
 
@@ -1039,6 +1589,57 @@ export class PashupatiEngine {
 
     if (this.phase === 'playing') {
       this.audioManager.unlockFromUserGesture();
+      const camMode = this.cameraController.getMode();
+
+      if (this.replayActive && e.code === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        this.stopReplay(true);
+        return;
+      }
+
+      if (camMode === 'photography') {
+        if (e.code === 'Escape' && !e.repeat) {
+          e.preventDefault();
+          if (this.pointerLocked) {
+            this.exitPointerLock();
+          } else {
+            this.exitPhotographyMode();
+          }
+          return;
+        }
+        if (e.code === 'KeyF' && !e.repeat) {
+          e.preventDefault();
+          this.callbacks.onPhotoCaptureRequested?.();
+          return;
+        }
+        if (e.code === 'KeyH' && !e.repeat) {
+          e.preventDefault();
+          this.callbacks.onPhotoToggleToolbarRequested?.();
+          return;
+        }
+        if (e.code === 'KeyG' && !e.repeat) {
+          e.preventDefault();
+          this.callbacks.onPhotoCycleGuideRequested?.();
+          return;
+        }
+        if (this.inputManager.isActionCode('photoMode', e.code) && !e.repeat) {
+          e.preventDefault();
+          this.exitPhotographyMode();
+          return;
+        }
+      } else if (camMode === 'cinematic' && e.code === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        this.exitCinematic();
+        return;
+      } else if (camMode === 'free' && e.code === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        if (this.pointerLocked) {
+          this.exitPointerLock();
+        } else {
+          this.setCameraMode(this.cameraController.getReturnMode());
+        }
+        return;
+      }
 
       if (this.inputManager.isActionCode('jump', e.code)) {
         e.preventDefault();
@@ -1094,14 +1695,28 @@ export class PashupatiEngine {
     this.isDraggingLook = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    if (!this.pointerLocked && !this.settings.touchControlsEnabled) {
+    const mode = this.cameraController.getMode();
+    if (
+      mode !== 'photography' &&
+      !this.replayActive &&
+      !this.pointerLocked &&
+      !this.settings.touchControlsEnabled
+    ) {
       this.requestPointerLock();
     }
   };
 
   private onCanvasWheel = (e: WheelEvent): void => {
     if (this.phase !== 'playing') return;
-    if (this.cameraRig.getMode() !== 'third-person') return;
+    const mode = this.cameraController.getMode();
+    if (mode === 'photography') {
+      e.preventDefault();
+      const nextFov = clamp(this.opticalSettings.fov + Math.sign(e.deltaY) * 2.5, 24, 105);
+      this.opticalSettings = clampOpticalSettings({ ...this.opticalSettings, fov: nextFov });
+      this.callbacks.onOpticalSettingsChange?.({ ...this.opticalSettings });
+      return;
+    }
+    if (mode !== 'third-person') return;
     e.preventDefault();
     const next = clamp(
       this.cameraRig.getTargetDistance() + Math.sign(e.deltaY) * 0.35,
@@ -1116,17 +1731,29 @@ export class PashupatiEngine {
   private onMouseMove = (e: MouseEvent): void => {
     if (this.phase !== 'playing') return;
     const sens = 0.0021 * this.settings.mouseSensitivity;
+    const mode = this.cameraController.getMode();
 
+    let dyaw = 0;
+    let dpitch = 0;
     if (this.pointerLocked) {
-      this.targetYaw -= e.movementX * sens;
-      this.targetPitch = clamp(this.targetPitch - e.movementY * sens, -1.35, 1.35);
+      dyaw = -e.movementX * sens;
+      dpitch = -e.movementY * sens;
     } else if (this.isDraggingLook) {
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      this.targetYaw -= dx * sens * 1.4;
-      this.targetPitch = clamp(this.targetPitch - dy * sens * 1.4, -1.35, 1.35);
+      dyaw = -dx * sens * 1.4;
+      dpitch = -dy * sens * 1.4;
+    } else {
+      return;
+    }
+
+    if (mode === 'photography' || mode === 'free') {
+      this.cameraController.addFreeLook(dyaw, dpitch);
+    } else {
+      this.targetYaw += dyaw;
+      this.targetPitch = clamp(this.targetPitch + dpitch, -1.35, 1.35);
     }
   };
 
@@ -1148,6 +1775,116 @@ export class PashupatiEngine {
 
   private stepPlayer(dt: number): void {
     const snap = this.inputManager.consumeFrameSnapshot();
+    const dynColliders = this.interactables?.getDynamicColliders();
+
+    if (snap.photoModePressed && !this.replayActive) {
+      if (this.cameraController.getMode() === 'photography') {
+        this.exitPhotographyMode();
+      } else {
+        this.enterPhotographyMode();
+      }
+      return;
+    }
+
+    if (this.replayActive) {
+      if (!this.replayPaused) {
+        const range = this.replayBuffer.getTimeRange();
+        if (range.durationSec > 0.05) {
+          this.replayProgress01 += (dt * this.replaySpeed) / range.durationSec;
+          if (this.replayProgress01 >= 1) {
+            this.replayProgress01 = 1;
+            this.replayPaused = true;
+            this.emitReplaySnapshotNow();
+          }
+        }
+      }
+      const frame = this.replayBuffer.sampleNormalized(this.replayProgress01);
+      if (frame) {
+        this.characterRig?.updateFromReplay(
+          frame,
+          this.replayPaused ? 0 : dt * this.replaySpeed,
+        );
+        const fovChanged = this.cameraController.updateReplayCamera(
+          this.camera,
+          frame,
+          this.replayAngle,
+          this.colliders,
+          dt,
+        );
+        if (fovChanged) {
+          this.csm?.updateFrustums();
+        }
+      }
+      const nowMs = performance.now();
+      if (nowMs - this.lastReplayUiSync > 95) {
+        this.lastReplayUiSync = nowMs;
+        this.emitReplaySnapshotNow();
+      }
+      return;
+    }
+
+    const activeMode = this.cameraController.getMode();
+    if (activeMode === 'photography' || activeMode === 'free') {
+      if (snap.lookDeltaYaw !== 0 || snap.lookDeltaPitch !== 0) {
+        this.cameraController.addFreeLook(snap.lookDeltaYaw, snap.lookDeltaPitch);
+      }
+      if (snap.switchCameraPressed && activeMode === 'free') {
+        this.toggleCameraMode();
+        return;
+      }
+
+      const pose = this.cameraController.getFreePose();
+      const fovChanged = this.cameraController.updateFreeCamera(
+        this.camera,
+        {
+          forward: snap.moveForward,
+          right: snap.moveRight,
+          upDown: snap.rawUpDown,
+          fastHeld: snap.sprintHeld,
+          slowHeld: snap.walkModifier,
+          yaw: pose.yaw,
+          pitch: pose.pitch,
+          baseSpeed: this.opticalSettings.freeMoveSpeed,
+          dt,
+          colliders: this.colliders,
+          dynamicColliders: dynColliders,
+        },
+        this.opticalSettings,
+      );
+      if (fovChanged) {
+        this.csm?.updateFrustums();
+      }
+      if (this.characterRig) {
+        const rigDt =
+          activeMode === 'photography' && this.opticalSettings.freezePlayerInPhotoMode ? 0 : dt;
+        this.characterRig.update(this.physicsState, 1, rigDt);
+      }
+      const updatedPose = this.cameraController.getFreePose();
+      this.callbacks.onCameraTelemetry?.(updatedPose.pitch, updatedPose.yaw, this.camera.fov);
+      return;
+    }
+
+    if (activeMode === 'cinematic') {
+      const { fovChanged, pathJustFinished } = this.cameraController.updateCinematicCamera(
+        this.camera,
+        dt,
+      );
+      if (fovChanged) {
+        this.csm?.updateFrustums();
+      }
+      if (pathJustFinished) {
+        this.cameraController.setPathPaused(true);
+        this.emitCinematicSnapshotNow();
+      } else {
+        const nowMs = performance.now();
+        if (nowMs - this.lastCineUiSync > 100) {
+          this.lastCineUiSync = nowMs;
+          this.emitCinematicSnapshotNow();
+        }
+      }
+      this.characterRig?.update(this.physicsState, 1, dt * 0.25);
+      return;
+    }
 
     if (snap.lookDeltaYaw !== 0 || snap.lookDeltaPitch !== 0) {
       this.targetYaw += snap.lookDeltaYaw;
@@ -1166,11 +1903,22 @@ export class PashupatiEngine {
       }
     }
 
+    if (snap.openJournalPressed) {
+      this.callbacks.onOpenJournalKey?.();
+    }
+
+    if (snap.toggleQuestsPressed) {
+      this.callbacks.onToggleQuestsKey?.();
+    }
+
+    if (snap.toggleTourModePressed) {
+      this.callbacks.onToggleTourModeKey?.();
+    }
+
     // Damped mouse look smoothing
     this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 24, dt);
     this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 24, dt);
 
-    const dynColliders = this.interactables?.getDynamicColliders();
     const npcProxies = this.npcManager?.getNearbyCollisionProxies();
 
     stepPlayerPhysics(this.physicsState, {
@@ -1214,20 +1962,52 @@ export class PashupatiEngine {
       }
     }
 
-    this.interactables?.update(dt);
+    const wPrompt = this.interactables
+      ? this.interactables.update(
+          dt,
+          this.camera,
+          this.physicsState.x,
+          this.physicsState.y,
+          this.physicsState.z,
+          this.yaw,
+          this.settings.interactionDistance,
+          this.colliders,
+        )
+      : null;
+    const nextWorldId = wPrompt
+      ? `${wPrompt.id}:${wPrompt.actionLabel}:${wPrompt.isCooldown ? 'cd' : 'ok'}:${wPrompt.isDiscovered ? '1' : '0'}`
+      : '';
+    if (nextWorldId !== this.lastPromptWorldId) {
+      this.lastPromptWorldId = nextWorldId;
+      this.callbacks.onWorldPrompt?.(wPrompt);
+    }
+    document.body.dataset.focusedInteractable = wPrompt?.id ?? '';
+
     this.syncCameraToPlayer(dt, dynColliders);
-    this.characterRig?.update(this.physicsState, this.cameraRig.getCameraBlend(), dt);
+    this.characterRig?.update(this.physicsState, this.cameraController.getCameraBlend(), dt);
     document.body.dataset.playerGait = this.physicsState.gait;
+    this.callbacks.onPlayerTransform?.(this.getCurrentTransformPayload(), false);
+
+    // Record local player kinematics & camera pose into rolling replay buffer (~15Hz)
+    if (this.replayBuffer.recordSample(this.captureCurrentReplayFrame())) {
+      const nowMs = performance.now();
+      if (nowMs - this.lastReplayUiSync > 500) {
+        this.lastReplayUiSync = nowMs;
+        this.emitReplaySnapshotNow();
+      }
+    }
   }
 
   private syncCameraToPlayer(dt: number, dynColliders?: ReadonlyArray<WorldCollider>): void {
-    const fovChanged = this.cameraRig.update(
+    if (this.cameraController.isDetachedMode() || this.replayActive) return;
+    const fovChanged = this.cameraController.updateGameplayCamera(
       this.camera,
       this.physicsState,
       this.pitch,
       this.settings.headBobEnabled,
       this.colliders,
       dynColliders,
+      this.opticalSettings.cameraShakeEnabled,
       dt,
     );
     if (fovChanged) {
@@ -1263,9 +2043,10 @@ export class PashupatiEngine {
     }
 
     const { lat, lon } = localToLatLon(this.physicsState.x, this.physicsState.z);
-    const camMode = this.cameraRig.getMode();
+    const camMode = this.cameraController.getMode();
     document.body.dataset.cameraMode = camMode;
     document.body.dataset.playerGait = this.physicsState.gait;
+    this.callbacks.onCameraTelemetry?.(this.pitch, this.yaw, this.camera?.fov ?? BASE_CAMERA_FOV);
 
     this.callbacks.onTelemetry(
       {
@@ -1335,47 +2116,67 @@ export class PashupatiEngine {
         PAGODA_CENTER.z,
         0,
       );
+      this.remotePlayerManager.update(dt, PAGODA_CENTER.x, PAGODA_CENTER.z);
       this.updateShadowCenter(PAGODA_CENTER.x, 1, PAGODA_CENTER.z);
     } else if (this.phase === 'playing') {
       this.stepPlayer(dt);
 
-      const npcPrompt = this.npcManager
-        ? this.npcManager.update(
-            dt,
-            this.physicsState.x,
-            this.physicsState.y,
-            this.physicsState.z,
-            this.yaw,
-          )
-        : null;
+      const camMode = this.cameraController.getMode();
+      const npcFocusX =
+        camMode === 'photography' || camMode === 'free' || camMode === 'cinematic'
+          ? this.camera.position.x
+          : this.physicsState.x;
+      const npcFocusY =
+        camMode === 'photography' || camMode === 'free' || camMode === 'cinematic'
+          ? this.camera.position.y
+          : this.physicsState.y;
+      const npcFocusZ =
+        camMode === 'photography' || camMode === 'free' || camMode === 'cinematic'
+          ? this.camera.position.z
+          : this.physicsState.z;
+
+      const npcPrompt =
+        this.npcManager && !this.cameraController.isDetachedMode() && !this.replayActive
+          ? this.npcManager.update(
+              dt,
+              this.physicsState.x,
+              this.physicsState.y,
+              this.physicsState.z,
+              this.yaw,
+            )
+          : (this.npcManager?.update(dt, npcFocusX, npcFocusY, npcFocusZ, this.yaw), null);
       const nextNpcId = npcPrompt?.npcId ?? '';
       if (nextNpcId !== this.lastPromptNpcId) {
         this.lastPromptNpcId = nextNpcId;
         this.callbacks.onNpcPrompt?.(npcPrompt);
       }
 
-      if (this.interactables) {
-        const wHit = this.interactables.findNearest(this.physicsState.x, this.physicsState.z);
-        const wPrompt = wHit?.prompt ?? null;
-        const nextWorldId = wPrompt ? `${wPrompt.id}:${wPrompt.actionLabel}` : '';
-        if (nextWorldId !== this.lastPromptWorldId) {
-          this.lastPromptWorldId = nextWorldId;
-          this.callbacks.onWorldPrompt?.(wPrompt);
-        }
+      this.remotePlayerManager.update(dt, npcFocusX, npcFocusZ);
+      document.body.dataset.remotePlayers = String(this.remotePlayerManager.getRemoteCount());
+      if (now - this.lastPeerDistSyncTime > 120) {
+        this.lastPeerDistSyncTime = now;
+        this.callbacks.onPeerDistances?.(
+          this.remotePlayerManager.getPeerDistances(
+            this.physicsState.x,
+            this.physicsState.y,
+            this.physicsState.z,
+          ),
+        );
       }
 
-      this.updateShadowCenter(this.physicsState.x, this.physicsState.y, this.physicsState.z);
+      this.updateShadowCenter(npcFocusX, npcFocusY, npcFocusZ);
+      this.navMarker?.update(dt);
+      this.historicalOverlay?.update(dt);
       if (now - this.lastTelemetryTime > 85) {
         this.lastTelemetryTime = now;
         this.emitTelemetryNow();
       }
+    } else if (this.phase === 'paused') {
+      this.remotePlayerManager.update(dt, this.physicsState.x, this.physicsState.z);
+      document.body.dataset.remotePlayers = String(this.remotePlayerManager.getRemoteCount());
     }
 
-    if (this.csm) {
-      this.csm.update();
-    }
-
-    this.renderer.render(this.scene, this.camera);
+    this.renderSceneWithActivePipeline();
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -1404,7 +2205,10 @@ export class PashupatiEngine {
     this.rainSystem?.dispose();
     this.lightingController?.dispose();
     this.npcManager?.dispose();
+    this.remotePlayerManager.dispose();
     this.interactables?.dispose();
+    this.navMarker?.dispose();
+    this.historicalOverlay?.dispose();
     this.characterRig?.dispose();
     this.modelLoader.dispose();
     if (this.csm) {
@@ -1422,6 +2226,7 @@ export class PashupatiEngine {
 
     this.materials?.dispose();
     this.textures?.dispose();
+    this.postPipeline?.dispose();
     this.renderer?.dispose();
     if (this.renderer?.domElement?.parentNode) {
       this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);

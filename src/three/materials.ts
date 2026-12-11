@@ -27,9 +27,13 @@ export interface PashupatiMaterials {
   carvedWood: THREE.MeshStandardMaterial;
   darkTimber: THREE.MeshStandardMaterial;
   gildedCopper: THREE.MeshPhysicalMaterial;
+  silverPlated: THREE.MeshPhysicalMaterial;
+  polishedBrass: THREE.MeshPhysicalMaterial;
   agedBronze: THREE.MeshStandardMaterial;
   darkMetal: THREE.MeshStandardMaterial;
   terracottaTile: THREE.MeshStandardMaterial;
+  herringboneBrick: THREE.MeshStandardMaterial;
+  carvedSandstone: THREE.MeshStandardMaterial;
   terrainGrass: THREE.MeshStandardMaterial;
   riverWater: THREE.MeshPhysicalMaterial;
   sanctumDarkness: THREE.MeshStandardMaterial;
@@ -327,28 +331,55 @@ export function createPashupatiMaterials(
     roughnessMap: textures.copperRoofRoughness,
     roughness: 1.0,
     metalnessMap: textures.copperRoofMetalness,
-    metalness: 0.92,
+    metalness: 0.9,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.36,
+    envMapIntensity: 0.88,
+  });
+
+  // Embossed repoussé silver-plated sanctum doors (Pashupatinath cardinal portals)
+  const silverPlated = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    map: textures.silverDoorColor,
+    normalMap: textures.silverDoorNormal,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: textures.silverDoorRoughness,
+    roughness: 0.92,
+    metalnessMap: textures.silverDoorMetalness,
+    metalness: 0.94,
+    clearcoat: 0.1,
+    clearcoatRoughness: 0.28,
+    envMapIntensity: 1.02,
+  });
+
+  // Warm hammered brass for Dipastambha basins, kalashes, and Guhyeshwari serpent canopy
+  const polishedBrass = new THREE.MeshPhysicalMaterial({
+    color: 0xd9ad4d,
+    normalMap: textures.copperRoofNormal,
+    normalScale: new THREE.Vector2(0.4, 0.4),
+    roughness: 0.31,
+    metalness: 0.9,
     clearcoat: 0.16,
-    clearcoatRoughness: 0.34,
-    envMapIntensity: 0.92,
+    clearcoatRoughness: 0.3,
+    envMapIntensity: 0.96,
   });
 
   const agedBronze = new THREE.MeshStandardMaterial({
     color: 0x7a623f,
     normalMap: textures.copperRoofNormal,
     normalScale: new THREE.Vector2(0.35, 0.35),
-    roughness: 0.38,
-    metalness: 0.84,
-    envMapIntensity: 0.95,
+    roughness: 0.4,
+    metalness: 0.82,
+    envMapIntensity: 0.92,
   });
 
   const darkMetal = new THREE.MeshStandardMaterial({
-    color: 0x423b35,
+    color: 0x3b342e,
     normalMap: textures.copperRoofNormal,
     normalScale: new THREE.Vector2(0.3, 0.3),
-    roughness: 0.44,
-    metalness: 0.85,
-    envMapIntensity: 0.9,
+    roughness: 0.46,
+    metalness: 0.82,
+    envMapIntensity: 0.88,
   });
 
   const terracottaTile = new THREE.MeshStandardMaterial({
@@ -358,6 +389,25 @@ export function createPashupatiMaterials(
     normalScale: new THREE.Vector2(0.95, 0.95),
     roughness: 0.83,
     metalness: 0.03,
+  });
+
+  const herringboneBrick = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.herringboneColor,
+    normalMap: textures.herringboneNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: textures.herringboneRoughness,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+
+  const carvedSandstone = new THREE.MeshStandardMaterial({
+    color: 0xc8b596,
+    map: textures.plasterColor,
+    normalMap: textures.graniteNormal,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughness: 0.87,
+    metalness: 0.02,
   });
 
   const terrainGrass = new THREE.MeshStandardMaterial({
@@ -568,6 +618,16 @@ export function createPashupatiMaterials(
       spec: { windMode: 'none', seasonTint: 'none', wetnessScale: 0.78, puddleScale: 0.15, heightFog: true },
     },
     {
+      mat: herringboneBrick,
+      key: 'env-herringbone',
+      spec: { windMode: 'none', seasonTint: 'none', wetnessScale: 0.85, puddleScale: 0.35, heightFog: true },
+    },
+    {
+      mat: carvedSandstone,
+      key: 'env-sandstone',
+      spec: { windMode: 'none', seasonTint: 'none', wetnessScale: 0.85, puddleScale: 0.2, heightFog: true },
+    },
+    {
       mat: terrainGrass,
       key: 'env-terrain',
       spec: { windMode: 'none', seasonTint: 'grass', wetnessScale: 0.65, puddleScale: 0.25, heightFog: true },
@@ -598,9 +658,13 @@ export function createPashupatiMaterials(
     carvedWood,
     darkTimber,
     gildedCopper,
+    silverPlated,
+    polishedBrass,
     agedBronze,
     darkMetal,
     terracottaTile,
+    herringboneBrick,
+    carvedSandstone,
     terrainGrass,
     riverWater,
     sanctumDarkness,
@@ -620,9 +684,13 @@ export function createPashupatiMaterials(
     carvedWood,
     darkTimber,
     gildedCopper,
+    silverPlated,
+    polishedBrass,
     agedBronze,
     darkMetal,
     terracottaTile,
+    herringboneBrick,
+    carvedSandstone,
     terrainGrass,
     treeBark,
     treeFoliage,
@@ -667,9 +735,13 @@ export function createPashupatiMaterials(
     carvedWood,
     darkTimber,
     gildedCopper,
+    silverPlated,
+    polishedBrass,
     agedBronze,
     darkMetal,
     terracottaTile,
+    herringboneBrick,
+    carvedSandstone,
     terrainGrass,
     riverWater,
     sanctumDarkness,

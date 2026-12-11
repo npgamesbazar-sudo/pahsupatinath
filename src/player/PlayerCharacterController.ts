@@ -554,6 +554,57 @@ export class PlayerCharacterController {
     this.mixer.update(dt);
   }
 
+  /**
+   * Drives the explorer avatar cleanly from an interpolated ReplayFrame without touching live player physics.
+   */
+  public updateFromReplay(
+    frame: {
+      x: number;
+      visualY: number;
+      z: number;
+      characterYaw: number;
+      gait: MovementGait;
+      planarSpeed: number;
+    },
+    dt: number,
+  ): void {
+    this.root.position.set(frame.x, frame.visualY, frame.z);
+    this.root.rotation.y = frame.characterYaw;
+    this.root.visible = true;
+
+    const gait = frame.gait;
+    const targetClip: PlayerAnimClipName =
+      gait === 'sit' ||
+      gait === 'jump' ||
+      gait === 'fall' ||
+      gait === 'land' ||
+      gait === 'crouch' ||
+      gait === 'sprint' ||
+      gait === 'run' ||
+      gait === 'walk'
+        ? gait
+        : 'idle';
+
+    const fadeSec = targetClip === 'jump' || targetClip === 'land' ? 0.08 : 0.14;
+    this.transitionTo(targetClip, fadeSec);
+
+    const speed = frame.planarSpeed;
+    let timeScale = 1.0;
+    if (targetClip === 'walk') {
+      timeScale = THREE.MathUtils.clamp(speed / 2.25, 0.55, 1.45);
+    } else if (targetClip === 'run') {
+      timeScale = THREE.MathUtils.clamp(speed / 4.3, 0.72, 1.5);
+    } else if (targetClip === 'sprint') {
+      timeScale = THREE.MathUtils.clamp(speed / 6.8, 0.85, 1.65);
+    } else if (targetClip === 'crouch') {
+      timeScale = speed > 0.12 ? THREE.MathUtils.clamp(speed / 1.9, 0.45, 1.35) : 0.15;
+    }
+
+    const activeAction = this.actions[this.currentClip];
+    activeAction.timeScale = timeScale;
+    this.mixer.update(dt);
+  }
+
   private resolveTargetClip(state: PlayerPhysicsState): PlayerAnimClipName {
     const gait: MovementGait = state.gait;
     if (gait === 'sit') return 'sit';

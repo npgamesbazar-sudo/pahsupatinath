@@ -227,6 +227,163 @@ export class TempleBellController {
     }
   }
 
+  public ringInteractiveBell(
+    manager: AudioManager,
+    bellId: string,
+    bellX: number,
+    bellY: number,
+    bellZ: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    pitch = 1.0,
+    deepTone = false,
+  ): void {
+    if (!manager.isUnlocked()) return;
+    this.ensureInitialized(manager);
+
+    _listenerPos.set(playerX, playerY + 1.4, playerZ);
+
+    let entry = this.emitters.find((e) => e.def.id === bellId);
+    if (!entry) {
+      const source = manager.createSpatialSource('bells', {
+        id: `bell-${bellId}`,
+        position: new THREE.Vector3(bellX, bellY, bellZ),
+        refDistance: 7,
+        maxDistance: 135,
+        rolloffFactor: 1.0,
+        loop: false,
+        cooldownSec: 0.45,
+      });
+      if (source) {
+        entry = {
+          def: {
+            id: bellId,
+            x: bellX,
+            y: bellY,
+            z: bellZ,
+            bufferKey: deepTone ? 'temple-bell-deep' : 'temple-bell-near',
+            pitch,
+            baseGain: 0.62,
+            refDistance: 7,
+            maxDistance: 135,
+          },
+          source,
+        };
+        this.emitters.push(entry);
+      }
+    }
+
+    const bufKey = deepTone ? 'temple-bell-deep' : 'temple-bell-near';
+    const buffer = manager.getBuffer(bufKey);
+    if (entry && buffer) {
+      entry.source.setPosition(bellX, bellY, bellZ);
+      entry.source.triggerOneShot(
+        _listenerPos,
+        buffer,
+        0.64,
+        pitch * (0.985 + Math.random() * 0.03),
+      );
+    }
+  }
+
+  public playPrayerWheelSpin(
+    manager: AudioManager,
+    wheelX: number,
+    wheelY: number,
+    wheelZ: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): void {
+    if (!manager.isUnlocked()) return;
+    this.ensureInitialized(manager);
+    const ctx = manager.getContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    if (this.gateSource) {
+      this.gateSource.setPosition(wheelX, wheelY + 1.1, wheelZ);
+      _listenerPos.set(playerX, playerY + 1.4, playerZ);
+    }
+
+    const buffer = manager.getOrSynthesizeBuffer('prayer-wheel-spin', buildPrayerWheelBuffer);
+    if (buffer && this.gateSource) {
+      this.gateSource.triggerOneShot(_listenerPos, buffer, 0.42, 0.96 + Math.random() * 0.08);
+    }
+  }
+
+  public playLockedDoorRattle(
+    manager: AudioManager,
+    doorX: number,
+    doorY: number,
+    doorZ: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): void {
+    if (!manager.isUnlocked()) return;
+    this.ensureInitialized(manager);
+    const ctx = manager.getContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    if (this.gateSource) {
+      this.gateSource.setPosition(doorX, doorY + 1.2, doorZ);
+      _listenerPos.set(playerX, playerY + 1.4, playerZ);
+    }
+
+    const buffer = manager.getOrSynthesizeBuffer('locked-door-rattle', buildLockedDoorBuffer);
+    if (buffer && this.gateSource) {
+      this.gateSource.triggerOneShot(_listenerPos, buffer, 0.48, 1.0);
+    }
+  }
+
+  public playLampKindle(
+    manager: AudioManager,
+    lampX: number,
+    lampY: number,
+    lampZ: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): void {
+    if (!manager.isUnlocked()) return;
+    this.ensureInitialized(manager);
+    const ctx = manager.getContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    if (this.gateSource) {
+      this.gateSource.setPosition(lampX, lampY + 1.2, lampZ);
+      _listenerPos.set(playerX, playerY + 1.4, playerZ);
+    }
+
+    const buffer = manager.getOrSynthesizeBuffer('lamp-kindle-soft', buildLampKindleBuffer);
+    if (buffer && this.gateSource) {
+      this.gateSource.triggerOneShot(_listenerPos, buffer, 0.36, 1.0);
+    }
+  }
+
+  public playJournalDiscovery(
+    manager: AudioManager,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): void {
+    if (!manager.isUnlocked()) return;
+    this.ensureInitialized(manager);
+    const ctx = manager.getContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    if (this.gateSource) {
+      this.gateSource.setPosition(playerX, playerY + 1.5, playerZ);
+      _listenerPos.set(playerX, playerY + 1.4, playerZ);
+    }
+
+    const buffer = manager.getOrSynthesizeBuffer('journal-discovery-note', buildJournalNoteBuffer);
+    if (buffer && this.gateSource) {
+      this.gateSource.triggerOneShot(_listenerPos, buffer, 0.24, 1.0);
+    }
+  }
+
   public playGateSound(
     manager: AudioManager,
     gateX: number,
@@ -286,6 +443,77 @@ function buildWoodenGateBuffer(ctx: AudioContext, opening: boolean): AudioBuffer
     const latchDist = Math.abs(t - latchTime);
     const latch = latchDist < 0.025 ? (Math.random() * 2 - 1) * Math.exp(-latchDist * 140) * 0.5 : 0;
     data[i] = Math.max(-0.9, Math.min(0.9, creak * 0.34 + latch));
+  }
+  return buffer;
+}
+
+function buildPrayerWheelBuffer(ctx: AudioContext): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const dur = 0.72;
+  const len = Math.floor(sr * dur);
+  const buffer = ctx.createBuffer(1, len, sr);
+  const data = buffer.getChannelData(0);
+
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const whir = (Math.random() * 2 - 1) * 0.05 * Math.exp(-t * 2.6);
+    const pulseA = Math.sin(2 * Math.PI * 660 * t) * Math.exp(-t * 6.5) * 0.22;
+    const pulseB =
+      t > 0.14 ? Math.sin(2 * Math.PI * 990 * (t - 0.14)) * Math.exp(-(t - 0.14) * 7.2) * 0.14 : 0;
+    const tick =
+      Math.abs((t % 0.14) - 0.07) < 0.005 ? Math.sin(2 * Math.PI * 240 * t) * 0.14 * Math.exp(-t * 2.8) : 0;
+    data[i] = Math.max(-0.85, Math.min(0.85, whir + pulseA + pulseB + tick));
+  }
+  return buffer;
+}
+
+function buildLockedDoorBuffer(ctx: AudioContext): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const dur = 0.28;
+  const len = Math.floor(sr * dur);
+  const buffer = ctx.createBuffer(1, len, sr);
+  const data = buffer.getChannelData(0);
+
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const clack1 = Math.sin(2 * Math.PI * 190 * t) * Math.exp(-t * 36) * 0.4;
+    const clack2 = t > 0.09 ? Math.sin(2 * Math.PI * 225 * (t - 0.09)) * Math.exp(-(t - 0.09) * 42) * 0.34 : 0;
+    const metallic = t > 0.08 ? Math.sin(2 * Math.PI * 520 * (t - 0.08)) * Math.exp(-(t - 0.08) * 30) * 0.15 : 0;
+    data[i] = Math.max(-0.85, Math.min(0.85, clack1 + clack2 + metallic));
+  }
+  return buffer;
+}
+
+function buildLampKindleBuffer(ctx: AudioContext): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const dur = 0.45;
+  const len = Math.floor(sr * dur);
+  const buffer = ctx.createBuffer(1, len, sr);
+  const data = buffer.getChannelData(0);
+
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const puff = (Math.random() * 2 - 1) * 0.12 * Math.exp(-t * 14);
+    const chime = Math.sin(2 * Math.PI * 740 * t) * Math.exp(-t * 8.5) * 0.18;
+    const harmonic = Math.sin(2 * Math.PI * 1108.7 * t) * Math.exp(-t * 10) * 0.09;
+    data[i] = Math.max(-0.8, Math.min(0.8, puff + chime + harmonic));
+  }
+  return buffer;
+}
+
+function buildJournalNoteBuffer(ctx: AudioContext): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const dur = 0.55;
+  const len = Math.floor(sr * dur);
+  const buffer = ctx.createBuffer(1, len, sr);
+  const data = buffer.getChannelData(0);
+
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const n1 = Math.sin(2 * Math.PI * 587.33 * t) * Math.exp(-t * 6.5) * 0.18;
+    const n2 =
+      t > 0.11 ? Math.sin(2 * Math.PI * 880 * (t - 0.11)) * Math.exp(-(t - 0.11) * 6.0) * 0.16 : 0;
+    data[i] = Math.max(-0.75, Math.min(0.75, n1 + n2));
   }
   return buffer;
 }

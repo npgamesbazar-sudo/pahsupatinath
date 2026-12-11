@@ -105,7 +105,12 @@ export interface ActiveNpcPrompt {
   distanceM: number;
 }
 
-export type CameraMode = 'first-person' | 'third-person';
+export type CameraMode =
+  | 'first-person'
+  | 'third-person'
+  | 'cinematic'
+  | 'free'
+  | 'photography';
 
 export type MovementGait =
   | 'idle'
@@ -130,7 +135,11 @@ export type KeyAction =
   | 'crouch'
   | 'jump'
   | 'switchCamera'
+  | 'photoMode'
   | 'interact'
+  | 'openJournal'
+  | 'toggleQuests'
+  | 'toggleTourMode'
   | 'pause';
 
 export type KeyBindingsMap = Record<KeyAction, string>;
@@ -145,7 +154,11 @@ export const DEFAULT_KEY_BINDINGS: KeyBindingsMap = {
   crouch: 'KeyC',
   jump: 'Space',
   switchCamera: 'KeyV',
+  photoMode: 'KeyM',
   interact: 'KeyE',
+  openJournal: 'KeyJ',
+  toggleQuests: 'KeyQ',
+  toggleTourMode: 'KeyT',
   pause: 'KeyP',
 };
 
@@ -160,12 +173,91 @@ export interface TouchInputState {
   interactPressed: boolean;
 }
 
+export type InteractableCategory =
+  | 'bell'
+  | 'prayer-wheel'
+  | 'gate'
+  | 'locked-door'
+  | 'plaque'
+  | 'inspect'
+  | 'lamp'
+  | 'bench'
+  | 'viewpoint';
+
+export type HeritageDiagramKind =
+  | 'pagoda'
+  | 'bell'
+  | 'wheel'
+  | 'nandi'
+  | 'ghat'
+  | 'shrine'
+  | 'door';
+
+export type JournalSectionId =
+  | 'landmarks'
+  | 'ritual-objects'
+  | 'architecture'
+  | 'viewpoints';
+
+export type HistoricalLayerMode = 'present' | 'historical' | 'conservation';
+
+export interface HeritageInfoCard {
+  id: string;
+  title: string;
+  nepaliTitle?: string;
+  subtitle: string;
+  categoryLabel: string;
+  architecturalClass?: string;
+  overview: string;
+  significance: string;
+  documentedHistory?: string;
+  traditionAndLegend?: string;
+  architectureNote: string;
+  materialsNote?: string;
+  dimensionsNote?: string;
+  elevationNote: string;
+  heritageNote: string;
+  sourceAttribution?: string;
+  verification: VerificationStatus;
+  osmRef?: string;
+  diagramKind: HeritageDiagramKind;
+}
+
 export interface ActiveWorldPrompt {
-  kind: 'npc' | 'gate' | 'board' | 'bench';
+  kind: InteractableCategory | 'board' | 'npc';
   id: string;
   title: string;
   subtitle: string;
   actionLabel: string;
+  distanceM?: number;
+  isCooldown?: boolean;
+  cooldownSec?: number;
+  isDiscovered?: boolean;
+}
+
+export interface InteractionSubtitle {
+  id: string;
+  text: string;
+  tone: 'bell' | 'wheel' | 'door' | 'locked' | 'lamp' | 'journal' | 'info';
+  expiresAtMs: number;
+}
+
+export interface JournalEntryRecord {
+  id: string;
+  section: JournalSectionId;
+  category: InteractableCategory | 'zone';
+  title: string;
+  subtitle: string;
+  discoveredAtIso: string;
+  interactionCount: number;
+  card?: HeritageInfoCard;
+}
+
+export interface JournalSummary {
+  totalDiscoverable: number;
+  discoveredCount: number;
+  completionPercent: number;
+  entries: JournalEntryRecord[];
 }
 
 export interface WorldInfoBoardData {
@@ -216,6 +308,13 @@ export interface ExplorerSettings {
   season: SeasonType;
   // Phase 8 3D Spatial Audio System
   audio: AudioSettings;
+  // Phase 9 Interactive Environment & Accessibility
+  interactionDistance: number;
+  showInteractionPrompts: boolean;
+  interactionSubtitles: boolean;
+  // Phase 10 Quest, Navigation & Educational Tour Mode
+  navigationGuidanceEnabled: boolean;
+  tourSubtitlesEnabled: boolean;
 }
 
 export interface PlayerTelemetry {
@@ -266,3 +365,169 @@ export interface MinimapLandmark {
   kind: 'temple' | 'bridge' | 'shrine' | 'ghat' | 'courtyard';
   spawnYaw?: number;
 }
+
+// ============================================================================
+// Phase 10 — Quest, Guided Tour & Navigation Types
+// ============================================================================
+
+export type QuestCategory = 'main-tour' | 'discovery-challenge';
+
+export type QuestObjectiveType =
+  | 'location'
+  | 'interact'
+  | 'read-info'
+  | 'landmark-count'
+  | 'zone-set';
+
+export interface QuestObjectiveSpec {
+  id: string;
+  title: string;
+  description: string;
+  type: QuestObjectiveType;
+  /** Target landmark ID (for location / distance guidance / zone check) */
+  landmarkId?: string;
+  /** Any of these landmark IDs or zone IDs qualify */
+  anyLandmarkIds?: string[];
+  /** Any of these interactable IDs qualify */
+  anyInteractableIds?: string[];
+  /** Required number of unique items/landmarks/zones */
+  requiredCount?: number;
+  /** Optional arrival threshold radius in meters for location objectives */
+  arrivalRadiusM?: number;
+  /** Respectful guidance / cultural tip shown while active */
+  guidanceNote?: string;
+}
+
+export interface QuestSpec {
+  id: string;
+  category: QuestCategory;
+  title: string;
+  nepaliTitle?: string;
+  summary: string;
+  rewardPoints: number;
+  rewardBadgeId?: string;
+  prerequisiteQuestIds: string[];
+  objectives: QuestObjectiveSpec[];
+}
+
+export interface QuestObjectiveProgress {
+  objectiveId: string;
+  completed: boolean;
+  currentCount: number;
+  targetCount: number;
+  matchedIds: string[];
+}
+
+export interface QuestRuntimeState {
+  spec: QuestSpec;
+  status: 'locked' | 'available' | 'active' | 'completed';
+  objectives: QuestObjectiveProgress[];
+  currentObjectiveIndex: number;
+  completedSteps: number;
+  totalSteps: number;
+}
+
+export interface GuidedTourStop {
+  id: string;
+  order: number;
+  landmarkId: string;
+  title: string;
+  nepaliTitle?: string;
+  subtitle: string;
+  architecturalNote: string;
+  historicalNote: string;
+  narrationSubtitle: string;
+  suggestedInteractableId?: string;
+  elevationAsl: number;
+  verification: VerificationStatus;
+  osmRef?: string;
+}
+
+export interface GuidedTourState {
+  active: boolean;
+  paused: boolean;
+  currentStopIndex: number;
+  visitedStopIds: string[];
+  completedTourCount: number;
+}
+
+export interface ExplorationBadge {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  pointsBonus: number;
+  unlockedAtIso?: string;
+}
+
+export interface ExplorationStats {
+  explorationPoints: number;
+  distanceWalkedM: number;
+  landmarksDiscoveredCount: number;
+  interactablesDiscoveredCount: number;
+  plaquesReadCount: number;
+  questsCompletedCount: number;
+  challengesCompletedCount: number;
+  toursCompletedCount: number;
+}
+
+export type QuestNotificationKind =
+  | 'new-objective'
+  | 'objective-complete'
+  | 'landmark-discovered'
+  | 'quest-complete'
+  | 'badge-earned';
+
+export interface QuestNotificationItem {
+  uid: string;
+  kind: QuestNotificationKind;
+  title: string;
+  subtitle: string;
+  detail?: string;
+  pointsDelta?: number;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface NavigationState {
+  hasDestination: boolean;
+  guidanceEnabled: boolean;
+  source: 'tour' | 'quest' | 'landmark' | 'none';
+  label: string;
+  subtitle: string;
+  targetX: number;
+  targetZ: number;
+  targetY?: number;
+  distanceM: number;
+  bearingDeg: number;
+  cardinal: string;
+  relativeYawRad: number;
+  routePointsXZ: Array<[number, number]>;
+  landmarkId?: string;
+  interactableId?: string;
+}
+
+export interface QuestSaveData {
+  version: 1;
+  activeQuestId: string | null;
+  completedQuestIds: string[];
+  objectiveMatches: Record<string, string[]>;
+  discoveredLandmarkIds: string[];
+  visitedZoneIds: string[];
+  readCardIds: string[];
+  interactedObjectIds: string[];
+  tour: {
+    active: boolean;
+    paused: boolean;
+    currentStopIndex: number;
+    visitedStopIds: string[];
+    completedTourCount: number;
+  };
+  unlockedBadgeIds: Record<string, string>;
+  stats: ExplorationStats;
+  preferences: {
+    navigationGuidanceEnabled: boolean;
+    tourSubtitlesEnabled: boolean;
+  };
+}
+

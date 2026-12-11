@@ -42,6 +42,7 @@ export default defineConfig(() => {
         'three/addons/environments/RoomEnvironment.js',
         'three/addons/objects/Sky.js',
         'three/addons/loaders/GLTFLoader.js',
+        'socket.io-client',
       ],
     },
     server: {

@@ -39,6 +39,15 @@ export interface ProceduralTextureSet {
   plasterColor: THREE.CanvasTexture;
   plasterNormal: THREE.CanvasTexture;
 
+  silverDoorColor: THREE.CanvasTexture;
+  silverDoorNormal: THREE.CanvasTexture;
+  silverDoorRoughness: THREE.CanvasTexture;
+  silverDoorMetalness: THREE.CanvasTexture;
+
+  herringboneColor: THREE.CanvasTexture;
+  herringboneNormal: THREE.CanvasTexture;
+  herringboneRoughness: THREE.CanvasTexture;
+
   foliageLeafAtlas: THREE.CanvasTexture;
   grassTuftTex: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
@@ -389,28 +398,28 @@ export async function createProceduralTextureSet(
     }
   });
   const copperRoughCanvas = createCanvas(textureSize, (ctx, s) => {
-    // Base brushed copper roughness ~0.30 (grey ~77), rougher oxidized seams ~0.58 (grey ~148)
-    ctx.fillStyle = '#4e4e4e';
+    // Burnished weathered copper roughness ~0.35 (grey ~89), oxidized seams ~0.64 (grey ~163)
+    ctx.fillStyle = '#5a5a5a';
     ctx.fillRect(0, 0, s, s);
     const seamStep = Math.max(16, Math.round(s / 16));
     for (let x = 0; x < s; x += seamStep) {
-      ctx.fillStyle = '#929292';
+      ctx.fillStyle = '#a3a3a3';
       ctx.fillRect(x, 0, 3, s);
     }
     for (let i = 0; i < 1200; i++) {
       const px = hash2d(i, 9, 12) * s;
       const py = hash2d(i, 15, 12) * s;
-      const v = 64 + Math.round(hash2d(i, 21, 12) * 48);
+      const v = 76 + Math.round(hash2d(i, 21, 12) * 56);
       ctx.fillStyle = `rgb(${v},${v},${v})`;
       ctx.fillRect(px, py, 4, 8);
     }
   });
   const copperMetalCanvas = createCanvas(textureSize, (ctx, s) => {
-    ctx.fillStyle = '#ebebe8';
+    ctx.fillStyle = '#e4e4e0';
     ctx.fillRect(0, 0, s, s);
     const seamStep = Math.max(16, Math.round(s / 16));
     for (let x = 0; x < s; x += seamStep) {
-      ctx.fillStyle = '#a4a4a4';
+      ctx.fillStyle = '#9c9c9c';
       ctx.fillRect(x, 0, 2, s);
     }
   });
@@ -649,6 +658,162 @@ export async function createProceduralTextureSet(
   });
   const grassTuftTex = makeCanvasTexture(grassBladeCanvas, 1, 1, true, capAniso, true);
 
+  // 10b. Embossed silver-plated Newari repoussé door cladding (tarnished recesses, burnished rosettes & panels)
+  const silverHeight = createCanvas(textureSize, (ctx, s) => {
+    ctx.fillStyle = '#7e7e7e';
+    ctx.fillRect(0, 0, s, s);
+    const cols = 2;
+    const rows = 4;
+    const cw = s / cols;
+    const rh = s / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const px = c * cw + cw * 0.12;
+        const py = r * rh + rh * 0.1;
+        const pw = cw * 0.76;
+        const ph = rh * 0.8;
+        ctx.strokeStyle = '#363636';
+        ctx.lineWidth = Math.max(2, s / 64);
+        ctx.strokeRect(px, py, pw, ph);
+        ctx.fillStyle = '#b6b6b6';
+        ctx.fillRect(px + pw * 0.12, py + ph * 0.12, pw * 0.76, ph * 0.76);
+        // Central lotus boss relief
+        const cx = px + pw * 0.5;
+        const cy = py + ph * 0.5;
+        const rad = Math.min(pw, ph) * 0.24;
+        ctx.fillStyle = '#ebebeb';
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#505050';
+        ctx.lineWidth = Math.max(1.5, s / 128);
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad * 0.58, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    // Fine hammered stippling
+    for (let i = 0; i < 1400; i++) {
+      const gx = hash2d(i, 5, 91) * s;
+      const gy = hash2d(i, 9, 91) * s;
+      const shade = 110 + Math.round(hash2d(i, 12, 91) * 44);
+      ctx.fillStyle = `rgba(${shade},${shade},${shade},0.28)`;
+      ctx.fillRect(gx, gy, 2, 2);
+    }
+  });
+  const silverColorCanvas = createCanvas(textureSize, (ctx, s) => {
+    const grad = ctx.createLinearGradient(0, 0, s, s);
+    grad.addColorStop(0, '#c8ccd2');
+    grad.addColorStop(0.5, '#dde1e6');
+    grad.addColorStop(1, '#b6bbc2');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, s, s);
+    const cols = 2;
+    const rows = 4;
+    const cw = s / cols;
+    const rh = s / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const px = c * cw + cw * 0.12;
+        const py = r * rh + rh * 0.1;
+        const pw = cw * 0.76;
+        const ph = rh * 0.8;
+        ctx.strokeStyle = 'rgba(54, 52, 58, 0.72)';
+        ctx.lineWidth = Math.max(2, s / 64);
+        ctx.strokeRect(px, py, pw, ph);
+        const cx = px + pw * 0.5;
+        const cy = py + ph * 0.5;
+        const rad = Math.min(pw, ph) * 0.24;
+        ctx.fillStyle = 'rgba(244, 246, 250, 0.55)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(65, 62, 68, 0.65)';
+        ctx.lineWidth = Math.max(1.5, s / 128);
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad * 0.62, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    // Tarnish mottling
+    for (let i = 0; i < 650; i++) {
+      const px = hash2d(i, 3, 93) * s;
+      const py = hash2d(i, 7, 93) * s;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(72, 70, 76, 0.15)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.fillRect(px, py, 3, 3);
+    }
+  });
+  const silverRoughCanvas = createCanvas(textureSize, (ctx, s) => {
+    ctx.fillStyle = '#4c4c4c';
+    ctx.fillRect(0, 0, s, s);
+    const cols = 2;
+    const rows = 4;
+    const cw = s / cols;
+    const rh = s / rows;
+    ctx.strokeStyle = '#9a9a9a';
+    ctx.lineWidth = Math.max(2, s / 64);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        ctx.strokeRect(c * cw + cw * 0.12, r * rh + rh * 0.1, cw * 0.76, rh * 0.8);
+      }
+    }
+  });
+  const silverMetalCanvas = createCanvas(textureSize, (ctx, s) => {
+    ctx.fillStyle = '#ebebef';
+    ctx.fillRect(0, 0, s, s);
+  });
+  const silverDoorColor = makeCanvasTexture(silverColorCanvas, 1, 1, true, capAniso, true);
+  const { normal: silverDoorNormal } = buildNormalAndAoFromHeight(silverHeight, 2.4, 1, 1, capAniso);
+  silverDoorNormal.wrapS = THREE.ClampToEdgeWrapping;
+  silverDoorNormal.wrapT = THREE.ClampToEdgeWrapping;
+  const silverDoorRoughness = makeCanvasTexture(silverRoughCanvas, 1, 1, false, capAniso, true);
+  const silverDoorMetalness = makeCanvasTexture(silverMetalCanvas, 1, 1, false, capAniso, true);
+
+  // 10c. Newari herringbone telia brick veranda paving
+  const hbHeight = createCanvas(textureSize, (ctx, s) => {
+    ctx.fillStyle = '#4c4c4c';
+    ctx.fillRect(0, 0, s, s);
+    const step = Math.max(16, Math.round(s / 12));
+    for (let y = -s; y < s * 2; y += step) {
+      for (let x = -s; x < s * 2; x += step) {
+        const idx = Math.round((x + y) / step);
+        const shade = 148 + Math.round(hash2d(x, y, 97) * 52);
+        ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+        if (idx % 2 === 0) {
+          ctx.fillRect(x + 1, y + 1, step * 1.9 - 2, step - 2);
+        } else {
+          ctx.fillRect(x + 1, y + 1, step - 2, step * 1.9 - 2);
+        }
+      }
+    }
+  });
+  const hbColorCanvas = createCanvas(textureSize, (ctx, s) => {
+    ctx.fillStyle = '#5c3c2f';
+    ctx.fillRect(0, 0, s, s);
+    const step = Math.max(16, Math.round(s / 12));
+    for (let y = -s; y < s * 2; y += step) {
+      for (let x = -s; x < s * 2; x += step) {
+        const idx = Math.round((x + y) / step);
+        const r = 132 + Math.round(hash2d(x, y, 99) * 34);
+        const g = 66 + Math.round(hash2d(x + 2, y, 99) * 20);
+        const b = 48 + Math.round(hash2d(x, y + 3, 99) * 16);
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        if (idx % 2 === 0) {
+          ctx.fillRect(x + 1, y + 1, step * 1.9 - 2, step - 2);
+        } else {
+          ctx.fillRect(x + 1, y + 1, step - 2, step * 1.9 - 2);
+        }
+      }
+    }
+  });
+  const hbRoughCanvas = createCanvas(textureSize, (ctx, s) => {
+    ctx.fillStyle = '#c8c8c8';
+    ctx.fillRect(0, 0, s, s);
+  });
+  const herringboneColor = makeCanvasTexture(hbColorCanvas, 4, 4, true, capAniso);
+  const { normal: herringboneNormal } = buildNormalAndAoFromHeight(hbHeight, 2.0, 4, 4, capAniso);
+  const herringboneRoughness = makeCanvasTexture(hbRoughCanvas, 4, 4, false, capAniso);
+
   // 10. Soft radial contact shadow disc
   const shadowCanvas = createCanvas(128, (ctx, s) => {
     const half = s / 2;
@@ -692,6 +857,13 @@ export async function createProceduralTextureSet(
     grassGroundNormal,
     plasterColor,
     plasterNormal,
+    silverDoorColor,
+    silverDoorNormal,
+    silverDoorRoughness,
+    silverDoorMetalness,
+    herringboneColor,
+    herringboneNormal,
+    herringboneRoughness,
     foliageLeafAtlas,
     grassTuftTex,
     contactShadow,
@@ -735,6 +907,15 @@ export async function createProceduralTextureSet(
 
     plasterColor,
     plasterNormal,
+
+    silverDoorColor,
+    silverDoorNormal,
+    silverDoorRoughness,
+    silverDoorMetalness,
+
+    herringboneColor,
+    herringboneNormal,
+    herringboneRoughness,
 
     foliageLeafAtlas,
     grassTuftTex,

@@ -4,6 +4,7 @@ import { formatClockHours, getKathmanduLocalHours } from '../environment/DayNigh
 import { getSeasonProfile, SEASON_PROFILES } from '../environment/SeasonalController';
 import { formatKeyCodeLabel, KEY_ACTION_LABELS } from '../input/InputManager';
 import { useExplorerStore } from '../stores/explorerStore';
+import { CAMERA_MODE_LABELS } from '../camera/CameraSettingsTypes';
 import { GRAPHICS_PRESET_CONFIGS, LIGHTING_PRESETS } from '../three/graphicsPresets';
 import type {
   CameraMode,
@@ -30,6 +31,7 @@ const store = useExplorerStore();
 
 const activeTab = ref<'environment' | 'audio' | 'atmosphere' | 'controls'>('environment');
 const capturingAction = ref<KeyAction | null>(null);
+const confirmResetQuests = ref(false);
 
 const qualityOptions: Array<{ id: GraphicsQuality; label: string }> = [
   { id: 'low', label: GRAPHICS_PRESET_CONFIGS.low.label },
@@ -52,6 +54,7 @@ const crowdOptions: Array<{ id: NpcDensity; label: string }> = [
 const cameraOptions: Array<{ id: CameraMode; label: string }> = [
   { id: 'first-person', label: 'First-Person' },
   { id: 'third-person', label: 'Third-Person' },
+  { id: 'free', label: 'Free Cam' },
 ];
 
 const timeJumpOptions = computed<Array<{ id: string; label: string; hours: number }>>(() => {
@@ -196,7 +199,38 @@ function resetAllControls() {
   store.settings.mouseSensitivity = 1.0;
   store.settings.moveSpeed = 5.8;
   store.settings.thirdPersonDistance = 3.6;
+  store.updateInteractionAccessibility({
+    interactionDistance: 3.6,
+    showInteractionPrompts: true,
+    interactionSubtitles: true,
+  });
   emit('settings-changed');
+}
+
+function onInteractionAccessibilityChange() {
+  store.updateInteractionAccessibility({
+    interactionDistance: store.settings.interactionDistance,
+    showInteractionPrompts: store.settings.showInteractionPrompts,
+    interactionSubtitles: store.settings.interactionSubtitles,
+  });
+  emit('settings-changed');
+}
+
+function onNavigationGuidanceToggle(val: boolean | null) {
+  store.toggleNavigationGuidance(Boolean(val));
+}
+
+function onTourSubtitlesToggle(val: boolean | null) {
+  store.setTourSubtitlesEnabled(Boolean(val));
+}
+
+function handleResetQuestProgress() {
+  if (!confirmResetQuests.value) {
+    confirmResetQuests.value = true;
+    return;
+  }
+  store.resetQuestProgress();
+  confirmResetQuests.value = false;
 }
 
 function onAudioFieldChange() {
@@ -225,6 +259,7 @@ watch(
   (open) => {
     if (!open) {
       stopCapture();
+      confirmResetQuests.value = false;
     }
   },
 );
@@ -828,10 +863,10 @@ onBeforeUnmount(() => {
           <div class="setting-label-row">
             <span>Camera Perspective</span>
             <span class="font-mono-tabular">
-              {{ store.settings.cameraMode === 'third-person' ? 'Third-Person' : 'First-Person' }}
+              {{ CAMERA_MODE_LABELS[store.settings.cameraMode] }}
             </span>
           </div>
-          <div class="segmented-group segmented-2" role="group" aria-label="Camera Perspective">
+          <div class="segmented-group segmented-3" role="group" aria-label="Camera Perspective">
             <button
               v-for="opt in cameraOptions"
               :key="opt.id"
@@ -900,15 +935,109 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <v-switch
-          v-model="store.settings.touchControlsEnabled"
-          label="On-Screen Mobile Touch Controls"
-          color="primary"
-          hide-details
-          density="compact"
-          data-testid="touch-controls-switch"
-          @update:model-value="emit('settings-changed')"
-        />
+        <div class="switch-grid">
+          <v-switch
+            v-model="store.settings.touchControlsEnabled"
+            label="On-Screen Mobile Touch Controls"
+            color="primary"
+            hide-details
+            density="compact"
+            data-testid="touch-controls-switch"
+            @update:model-value="emit('settings-changed')"
+          />
+          <v-switch
+            :model-value="store.opticalSettings.cameraShakeEnabled"
+            label="Contextual Camera Shake"
+            color="primary"
+            hide-details
+            density="compact"
+            @update:model-value="store.updateOpticalSettings({ cameraShakeEnabled: Boolean($event) }); emit('settings-changed')"
+          />
+        </div>
+
+        <div class="keybind-section">
+          <div class="setting-row">
+            <div class="setting-label-row">
+              <label for="interact-dist-slider">Interaction Reach Distance</label>
+              <span class="font-mono-tabular" data-testid="interact-dist-value">
+                {{ store.settings.interactionDistance.toFixed(1) }} m
+              </span>
+            </div>
+            <v-slider
+              id="interact-dist-slider"
+              v-model="store.settings.interactionDistance"
+              :min="2.0"
+              :max="6.0"
+              :step="0.2"
+              color="primary"
+              hide-details
+              density="compact"
+              data-testid="interact-dist-slider"
+              @update:model-value="onInteractionAccessibilityChange"
+            />
+          </div>
+
+          <div class="switch-grid">
+            <v-switch
+              v-model="store.settings.showInteractionPrompts"
+              label="Show Interaction Prompts"
+              color="primary"
+              hide-details
+              density="compact"
+              data-testid="interaction-prompts-switch"
+              @update:model-value="onInteractionAccessibilityChange"
+            />
+            <v-switch
+              v-model="store.settings.interactionSubtitles"
+              label="Audio &amp; Action Subtitles"
+              color="primary"
+              hide-details
+              density="compact"
+              data-testid="interaction-subtitles-switch"
+              @update:model-value="onInteractionAccessibilityChange"
+            />
+            <v-switch
+              v-model="store.settings.navigationGuidanceEnabled"
+              label="GPS Navigation Guidance"
+              color="primary"
+              hide-details
+              density="compact"
+              data-testid="gps-guidance-switch"
+              @update:model-value="onNavigationGuidanceToggle"
+            />
+            <v-switch
+              v-model="store.settings.tourSubtitlesEnabled"
+              label="Educational Tour Subtitles"
+              color="primary"
+              hide-details
+              density="compact"
+              data-testid="tour-subtitles-switch"
+              @update:model-value="onTourSubtitlesToggle"
+            />
+          </div>
+
+          <div class="quest-reset-row">
+            <span class="interaction-guide-note">
+              Press
+              <strong class="font-mono-tabular">{{ formatKeyCodeLabel(store.settings.keyBindings.interact) }}</strong>
+              to interact,
+              <strong class="font-mono-tabular">{{ formatKeyCodeLabel(store.settings.keyBindings.toggleQuests) }}</strong>
+              for Quests,
+              <strong class="font-mono-tabular">{{ formatKeyCodeLabel(store.settings.keyBindings.toggleTourMode) }}</strong>
+              for Guided Tour, and
+              <strong class="font-mono-tabular">{{ formatKeyCodeLabel(store.settings.keyBindings.openJournal) }}</strong>
+              for your Journal.
+            </span>
+            <button
+              type="button"
+              class="reset-link-btn"
+              data-testid="reset-quests-btn"
+              @click="handleResetQuestProgress"
+            >
+              {{ confirmResetQuests ? 'Confirm Reset Quests?' : 'Reset Quest Progress' }}
+            </button>
+          </div>
+        </div>
 
         <div class="keybind-section">
           <div class="keybind-header">
@@ -1191,6 +1320,24 @@ onBeforeUnmount(() => {
 .audio-status-note {
   font-size: 0.76rem;
   color: rgba(245, 239, 230, 0.7);
+}
+
+.interaction-guide-note {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: rgba(245, 239, 230, 0.72);
+}
+
+.interaction-guide-note strong {
+  color: #f3d58b;
+}
+
+.quest-reset-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 @media (max-width: 540px) {
